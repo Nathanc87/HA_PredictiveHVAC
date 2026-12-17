@@ -24,7 +24,7 @@ directory into your Home Assistant `/config/custom_components/` and restart.
 The integration uses Home Assistant's daily weather forecast action. Hourly
 forecast support is **not** required. Missing forecast extrema remain unknown.
 No additional Python packages or API keys are required. Target HA: 2025.6+;
-this initial release has not yet been validated on a running HA instance.
+this integration has not yet been validated on a running HA instance.
 
 ## Use with solar automations
 
@@ -47,7 +47,34 @@ rapid mode changes. Set fan/swing using your existing actions if desired.
 If the HVAC only accepts whole-degree setpoints, round the comfort target or
 use a fixed supported setpoint in your automation.
 
-## Dashboard
+## Sidebar panel
+
+**Predictive HVAC** appears automatically in the Home Assistant sidebar after
+the integration is installed or updated to v0.2.0 and Home Assistant is restarted.
+No YAML, Lovelace resource, or separate frontend installation is required for
+the sidebar. It is shown to administrators because it includes settings and
+local CSV import/export controls.
+
+- **Overview**: current temperatures, comfort range, recommended and actual AC
+  mode, daily extrema, 1/2/4-hour no-HVAC projection, learning summary, and
+  measured indoor/outdoor history (24 hours, 3 days or 7 days). The history graph
+  uses the integration's own retained measurements, including imported data.
+  Missing values and gaps are left blank; the shaded area is the *current*
+  comfort band, not a record of historical comfort settings.
+- **Learning**: sample counts, comparable passive intervals, actual-action
+  learning counts, date range, CSV import/export and status.
+- **Settings**: adjust and save the full comfort band, forecast horizon and
+  margin together, and see the connected source entities. Source mappings
+  remain fixed to the configured integration to avoid mixing learning data.
+- With multiple configured HVAC entries, choose the system in the sidebar
+  panel's header.
+
+The page does not operate the air conditioner. Your existing solar automation
+remains responsible for power control. If the sidebar entry does not appear
+after restarting, ensure you are signed in as an administrator and refresh
+the frontend.
+
+## Lovelace dashboard (optional)
 
 Every measurement is a real Home Assistant sensor entity. Settings are number
 entities that can be adjusted in the normal Entities card or in the integration
@@ -135,14 +162,17 @@ Use **Export learning CSV** to write an integration-specific CSV file under
 storage is distinct from any previous notify-based logging automation. Keep
 the old YAML logging in place until you have confirmed import and new sampling.
 
-## Initial release
+## Releases
 
-Version 0.1.0 is an initial test release: configuration, daily weather, passive
+Version 0.2.0 adds an automatically registered sidebar panel, local history graph,
+atomic settings editor and learning controls.
+
+Version 0.1.0 was the initial test release: configuration, daily weather, passive
 learning, local history, dashboard, and mode recommendation. It does not yet
 validate forecasts against future measurements or learn explicit compressor
 performance when action data is missing. The solar thresholds and manual/auto
 permission remain external by design. Use observe-only first; check the
 recommendations before changing your existing automation.
 
-Development tests: `python -m unittest discover -s tests -v`; JavaScript syntax:
-`node --check custom_components/predictive_hvac/www/predictive-hvac-card.js`.
+Development tests: `python -m unittest discover -s tests -v` and
+`node --test tests/test_panel.js`. JavaScript syntax: use `node --check` on both files in the integration’s `www` directory.

@@ -1,0 +1,152 @@
+"""Admin-only backend for the Predictive HVAC sidebar."""
+from __future__ import annotations
+
+from math import isfinite
+
+import voluptuous as vol
+from homeassistant.components import panel_custom, websocket_api
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
+
+from .const import DOMAIN, DEFAULTS, PANEL_URL, VERSION
+
+
+def register_commands(hass):
+    for command in (ws_snapshot, ws_settings, ws_csv):
+        websocket_api.async_register_command(hass, command)
+
+
+async def async_register_sidebar(hass):
+    await panel_custom.async_register_panel(
+        hass,
+        webcomponent_name="predictive-hvac-panel",
+        frontend_url_path="predictive-hvac",
+        sidebar_title="Predictive HVAC",
+        sidebar_icon="mdi:home-thermometer-outline",
+        module_url=f"{PANEL_URL}?v={VERSION}",
+        config={},
+        require_admin=True,
+    )
+
+
+def _is_admin(connection, msg):
+    if connection.user.is_admin:
+        return True
+    connection.send_error(msg["id"], "unauthorized", "Administrator access is required")
+    return False
+
+
+def _entries(hass):
+    return [entry for entry in hass.config_entries.async_entries(DOMAIN)
+            if entry.state == ConfigEntryState.LOADED and getattr(entry, "runtime_data", None) is not None]
+
+
+def _get_entry(hass, connection, msg):
+    if not _is_admin(connection, msg):
+        return None
+    entry = next((entry for entry in _entries(hass) if entry.entry_id == msg["entry_id"]), None)
+    if entry is None:
+        connection.send_error(msg["id"], "not_found", "Predictive HVAC entry is not loaded")
+    return entry
+
+
+def _entry_description(hass, entry):
+    sensor = er.async_get(hass).async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_mode")
+    return {"entry_id": entry.entry_id, "name": entry.title, "mode_entity": sensor}
+
+
+def _settings(coordinator):
+    return {key: coordinator.settings[key] for key in DEFAULTS}
+
+
+def _history(samples, now, hours):
+    cutoff = now - hours * 3600
+    return [[s.ts, s.indoor, s.outdoor, s.mode] for s in samples if cutoff <= s.ts <= now + 60]
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): f"{DOMAIN}/panel_snapshot",
+    vol.Optional("entry_id"): str,
+    vol.Optional("hours", default=24): vol.In((24, 72, 168)),
+})
+@websocket_api.async_response
+async def ws_snapshot(hass, connection, msg):
+    """List available entries and fetch bounded, local historical measurements."""
+    if not _is_admin(connection, msg):
+        return
+    entries = _entries(hass)
+    reply = {"entries": [_entry_description(hass, e) for e in entries],
+             "time_zone": hass.config.time_zone, "version": VERSION}
+    requested = msg.get("entry_id")
+    entry = next((e for e in entries if e.entry_id == requested), None) if requested else next(iter(entries), None)
+    if requested and entry is None:
+        connection.send_error(msg["id"], "not_found", "Predictive HVAC entry is not loaded")
+        return
+    if entry is not None:
+        c = entry.runtime_data
+        now = dt_util.utcnow().timestamp()
+        async with c.lock:
+            reply["selected"] = {
+                **_entry_description(hass, entry),
+                "settings": _settings(c),
+                "sources": {key: entry.data[key] for key in ("indoor", "weather", "climate")},
+                "current": dict(c.data or {}),
+                "history": _history(c.samples, now, msg["hours"]),
+                "history_hours": msg["hours"],
+                "history_end": now,
+                "history_start": now - msg["hours"] * 3600,
+                "first_sample": c.samples[0].ts if c.samples else None,
+            }
+    connection.send_result(msg["id"], reply)
+
+
+def _number(low, high):
+    return vol.All(vol.Coerce(float), vol.Range(min=low, max=high))
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): f"{DOMAIN}/panel_settings",
+    vol.Required("entry_id"): str,
+    vol.Required("comfort_min"): _number(16, 30),
+    vol.Required("comfort_max"): _number(16, 30),
+    vol.Required("horizon"): vol.In((1, 2, 3, 4)),
+    vol.Required("prediction_margin"): _number(0, 2),
+})
+@websocket_api.async_response
+async def ws_settings(hass, connection, msg):
+    """Validate and persist the entire comfort band atomically."""
+    entry = _get_entry(hass, connection, msg)
+    if entry is None:
+        return
+    values = {key: msg[key] for key in DEFAULTS}
+    if any(not isfinite(value) for value in values.values()) or values["comfort_max"] - values["comfort_min"] < 0.5:
+        connection.send_error(msg["id"], "invalid_limits", "Maximum must be at least 0.5 °C above minimum")
+        return
+    hass.config_entries.async_update_entry(entry, options={**entry.options, **values})
+    await entry.runtime_data.async_request_refresh()
+    connection.send_result(msg["id"], _settings(entry.runtime_data))
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): f"{DOMAIN}/panel_csv",
+    vol.Required("entry_id"): str,
+    vol.Required("action"): vol.In(("import", "export")),
+})
+@websocket_api.async_response
+async def ws_csv(hass, connection, msg):
+    """Use the existing fixed-path local import/export controls."""
+    entry = _get_entry(hass, connection, msg)
+    if entry is None:
+        return
+    coordinator = entry.runtime_data
+    try:
+        if msg["action"] == "import":
+            await coordinator.async_import()
+        else:
+            await coordinator.async_export()
+    except (HomeAssistantError, OSError, ValueError) as err:
+        connection.send_error(msg["id"], "csv_error", str(err))
+        return
+    connection.send_result(msg["id"], {"status": coordinator.file_status})

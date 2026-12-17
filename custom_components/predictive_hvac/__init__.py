@@ -3,14 +3,18 @@ from pathlib import Path
 
 from homeassistant.components.http import StaticPathConfig
 
-from .const import CARD_URL, PLATFORMS
+from .const import CARD_URL, PANEL_URL, PLATFORMS
 from .coordinator import HVACCoordinator
+from .panel import async_register_sidebar, register_commands
 
 async def async_setup(hass, config):
-    """Serve the bundled dashboard card without exposing the learning store."""
+    """Register the card, sidebar and authenticated panel commands."""
     await hass.http.async_register_static_paths([
-        StaticPathConfig(CARD_URL, str(Path(__file__).parent / "www" / "predictive-hvac-card.js"), False)
+        StaticPathConfig(CARD_URL, str(Path(__file__).parent / "www" / "predictive-hvac-card.js"), False),
+        StaticPathConfig(PANEL_URL, str(Path(__file__).parent / "www" / "predictive-hvac-panel.js"), False),
     ])
+    register_commands(hass)
+    await async_register_sidebar(hass)
     return True
 
 async def async_setup_entry(hass, entry):
