@@ -200,8 +200,12 @@ def predict(samples: list[Sample], indoor: float | None, outdoor: float | None,
         preferred = "heat" if heat_risk > cool_risk else "cool"
     elif predictions and abs(predictions[horizon * 4 - 1] - indoor) >= 0.15:
         preferred = "cool" if predictions[horizon * 4 - 1] > indoor else "heat"
+    elif abs(indoor - target) >= 0.2:
+        preferred = "heat" if indoor < target else "cool"
     elif ac_mode in ("heat", "cool"):
         preferred = ac_mode
+    elif outdoor is not None and abs(outdoor - indoor) >= 0.5:
+        preferred = "heat" if outdoor < indoor else "cool"
     else:
         preferred = "heat" if indoor < target else "cool"
     if outdoor is None:

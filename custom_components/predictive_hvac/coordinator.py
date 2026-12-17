@@ -52,18 +52,19 @@ class HVACCoordinator(DataUpdateCoordinator):
         if self.last_attempt is None or ts - self.last_attempt >= FORECAST_SECONDS:
             self.last_attempt = ts
             try:
-                reply = await self.hass.services.async_call(
-                    "weather", "get_forecasts",
-                    {"entity_id": self.entry.data["weather"], "type": "daily"},
-                    blocking=True, return_response=True,
-                )
+                async with asyncio.timeout(15):
+                    reply = await self.hass.services.async_call(
+                        "weather", "get_forecasts",
+                        {"entity_id": self.entry.data["weather"], "type": "daily"},
+                        blocking=True, return_response=True,
+                    )
                 items = reply.get(self.entry.data["weather"], {}).get("forecast", [])
                 if not isinstance(items, list) or not items:
                     raise HomeAssistantError("No daily forecast returned")
                 self.forecast_items = items
                 self.forecast_at = ts
                 self.forecast_failed = False
-            except (HomeAssistantError, ValueError, TypeError, AttributeError) as err:
+            except (TimeoutError, HomeAssistantError, ValueError, TypeError, AttributeError) as err:
                 self.forecast_failed = True
                 _LOGGER.debug("Daily forecast unavailable: %s", err)
         age = None if self.forecast_at is None else ts - self.forecast_at

@@ -1,5 +1,4 @@
 """Pure-model and legacy CSV regression tests; no Home Assistant install required."""
-import importlib.util
 import sys
 import types
 import unittest
@@ -40,6 +39,12 @@ class ModelTest(unittest.TestCase):
         result = self.predict(23.5, 23.5)
         self.assertEqual(result["mode"], "idle")
         self.assertIn(result["preferred_mode"], ("heat", "cool"))
+
+    def test_idle_direction_when_cold_outside(self):
+        # A short horizon and generous forecast tolerance make this an idle case.
+        result = self.predict(23.5, 22.6, settings={**DEFAULTS, "horizon": 1})
+        self.assertEqual(result["mode"], "idle")
+        self.assertEqual(result["preferred_mode"], "heat")
 
     def test_missing_data(self):
         result = self.predict(23.5, None)
