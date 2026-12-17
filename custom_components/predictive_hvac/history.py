@@ -9,10 +9,10 @@ from zoneinfo import ZoneInfo
 from .const import HISTORY_DAYS, MAX_SAMPLES
 from .model import Sample, numeric
 
-FIELDS = ["timestamp", "indoor_temperature", "outdoor_temperature", "forecast_high_today",
-          "forecast_low_today", "forecast_high_tomorrow", "forecast_low_tomorrow",
-          "temperature_change", "ac_state", "ac_action", "predictive_mode", "heat_score", "cool_score",
-          "stable_since", "predicted_1h", "predicted_2h", "predicted_4h"]
+FIELDS = ["timestamp_utc", "indoor_temperature_c", "outdoor_temperature_c",
+          "forecast_high_today_c", "forecast_low_today_c", "forecast_high_tomorrow_c",
+          "forecast_low_tomorrow_c", "ac_mode", "ac_action", "stable_since_utc",
+          "predicted_indoor_1h_c", "predicted_indoor_2h_c", "predicted_indoor_4h_c"]
 
 def merge_samples(existing: list[Sample], incoming: list[Sample], now: float) -> list[Sample]:
     # Existing entries win exact timestamp duplicates. Drop future and expired rows.
@@ -32,6 +32,34 @@ def import_csv(path: Path, zone: ZoneInfo) -> tuple[list[Sample], int]:
     if path.stat().st_size > 30 * 1024 * 1024:
         raise ValueError("CSV exceeds 30 MB")
     with path.open(encoding="utf-8-sig", newline="") as file:
+        first = next(csv.reader(file), [])
+        file.seek(0)
+        if first and first[0] == "timestamp_utc":
+            for row in csv.DictReader(file):
+                try:
+                    stamp = datetime.fromisoformat(row["timestamp_utc"].replace("Z", "+00:00"))
+                    if stamp.tzinfo is None:
+                        raise ValueError("Timestamp must have timezone")
+                    indoor = numeric(row["indoor_temperature_c"], 0, 60)
+                    if indoor is None:
+                        raise ValueError("Missing indoor temperature")
+                    stable_raw = row.get("stable_since_utc")
+                    stable = (datetime.fromisoformat(stable_raw.replace("Z", "+00:00")).timestamp()
+                              if stable_raw else None)
+                    samples.append(Sample(
+                        stamp.timestamp(), indoor, numeric(row.get("outdoor_temperature_c")),
+                        row.get("ac_mode") or "off", row.get("ac_action") or None,
+                        numeric(row.get("forecast_high_today_c")),
+                        numeric(row.get("forecast_low_today_c")),
+                        numeric(row.get("forecast_high_tomorrow_c")),
+                        numeric(row.get("forecast_low_tomorrow_c")), stable,
+                        numeric(row.get("predicted_indoor_1h_c")),
+                        numeric(row.get("predicted_indoor_2h_c")),
+                        numeric(row.get("predicted_indoor_4h_c")),
+                    ))
+                except (ValueError, TypeError, KeyError, OverflowError, AttributeError):
+                    rejected += 1
+            return samples, rejected
         for row in csv.reader(file):
             if not row or row[0].strip().lower() in ("timestamp", "datetime", "time", "date"):
                 continue
@@ -70,6 +98,8 @@ def export_csv(path: Path, samples: list[Sample]) -> None:
         for s in samples:
             writer.writerow([datetime.fromtimestamp(s.ts, timezone.utc).isoformat(), s.indoor,
                              s.outdoor, s.high_today, s.low_today, s.high_tomorrow, s.low_tomorrow,
-                             None, s.mode, s.action, None, None, None, s.stable_since,
+                             s.mode, s.action,
+                             datetime.fromtimestamp(s.stable_since, timezone.utc).isoformat()
+                             if s.stable_since is not None else None,
                              s.predicted_1h, s.predicted_2h, s.predicted_4h])
     tmp.replace(path)

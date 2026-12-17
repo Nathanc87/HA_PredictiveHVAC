@@ -40,7 +40,7 @@ class HVACCoordinator(DataUpdateCoordinator):
         self.lock = asyncio.Lock()
         # Separate cache/timeout/failure state for each configured provider.
         self.forecast_cache = {}
-        self.file_status = "No import/export performed"
+        self.file_status = "Automatic CSV backup: /config/predictive_hvac_integration.csv"
 
     @property
     def settings(self):
@@ -58,6 +58,16 @@ class HVACCoordinator(DataUpdateCoordinator):
             self.profiles = {key: merge_samples([], [Sample(**s) for s in rows], now)
                              for key, rows in profiles.items()}
             self.samples = self.profiles.get(self.profile, [])
+        await self._async_backup_csv()
+
+    async def _async_backup_csv(self):
+        """Atomically mirror learning samples to a human-readable CSV."""
+        path = Path(self.hass.config.path("predictive_hvac_integration.csv"))
+        try:
+            await self.hass.async_add_executor_job(export_csv, path, list(self.samples))
+        except OSError:
+            _LOGGER.exception("Unable to update Predictive HVAC CSV backup at %s", path)
+            self.file_status = "Automatic CSV backup failed; see Home Assistant logs"
 
     async def async_save(self):
         self.profiles[self.profile] = self.samples
@@ -66,6 +76,7 @@ class HVACCoordinator(DataUpdateCoordinator):
         await self.store.async_save({"profiles": {
             key: [s.to_dict() for s in rows] for key, rows in self.profiles.items() if rows
         }})
+        await self._async_backup_csv()
 
     async def _async_provider_forecast(self, entity_id, now):
         ts = now.timestamp()
