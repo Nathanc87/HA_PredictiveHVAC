@@ -114,6 +114,19 @@ def estimate(points: list[Point], gap: float, hour: float, now: float) -> tuple[
 
 def forecast_outdoor(outdoor: float, now: datetime, at: datetime, forecast: dict) -> float:
     """Approximate near-term outdoor movement from daily extrema, not hourly data."""
+    # Use the hourly forecast for both prediction and the graph when available.
+    hourly = forecast.get("hourly") or []
+    ts = at.timestamp()
+    before = next((p for p in reversed(hourly) if p[0] <= ts), None)
+    after = next((p for p in hourly if p[0] >= ts), None)
+    if before and after and after[0] - before[0] <= 3 * 3600:
+        if before[0] == after[0]:
+            return before[1]
+        return before[1] + (after[1] - before[1]) * (ts - before[0]) / (after[0] - before[0])
+    if before and ts - before[0] <= 3600:
+        return before[1]
+    if after and after[0] - ts <= 3600:
+        return after[1]
     # Use local wall-clock time; daily high/low alone cannot specify hourly weather.
     tomorrow = at.date() == now.date() + timedelta(days=1)
     suffix = "tomorrow" if tomorrow else "today"

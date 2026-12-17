@@ -215,10 +215,10 @@ class PredictiveHVACPanel extends HTMLElement {
                 <div class="metricset three">${metric("AC sensor temperature","ac-temperature")}${metric("Actual AC setpoint","ac-setpoint")}${metric("Desired AC setpoint","desired-setpoint")}
                   ${metric("AC sensor offset","ac-offset")}${metric("Actual fan speed","actual-fan")}${metric("Desired fan speed","desired-fan")}</div>
               </div>
-              <div class="card span-7"><div class="card-head"><h3>Indoor temperature: actual vs predicted</h3>
+              <div class="card span-7"><div class="card-head"><h3>Indoor and outdoor: actual vs predicted</h3>
                 <select id="comparison-horizon" aria-label="Compare historical forecast horizon"><option value="1">1h forecast</option><option value="2">2h forecast</option><option value="4">4h forecast</option></select></div>
                 <canvas id="prediction-chart" role="img" aria-label="Measured indoor temperature in the last four hours and stored and future predictions"></canvas>
-                <div class="legend"><span><i class="swatch"></i>Actual indoor</span><span><i class="swatch previous"></i>Earlier forecast</span><span><i class="swatch predicted"></i>Current outlook</span><span><i class="swatch band"></i>Comfort band</span></div>
+                <div class="legend"><span><i class="swatch"></i>Actual indoor</span><span><i class="swatch previous"></i>Earlier forecast</span><span><i class="swatch predicted"></i>Indoor outlook</span><span><i class="swatch outdoor"></i>Actual outdoor</span><span><i class="swatch outdoor" style="border-top:2px dashed var(--ph-heat);background:transparent"></i>Forecast outdoor</span><span><i class="swatch band"></i>Comfort band</span></div>
                 <p class="muted" id="forecast-comparison">Forecasts assume AC off. Actual readings may include HVAC operation.</p>
                 <div class="divider"></div><div class="metricset three">${metric("In 1 hour","predicted-1")}${metric("In 2 hours","predicted-2")}${metric("In 4 hours","predicted-4")}</div>
               </div>
@@ -446,7 +446,7 @@ class PredictiveHVACPanel extends HTMLElement {
     const outdoorSources=a.outdoor_sources || [];
     this._text("outdoor-source",outdoorSources.length ? "Outdoor source: "+outdoorSources.map(id=>this._entityName(id)).join(" + ") : "Outdoor source unavailable");
     const providers=a.weather_sources || [];
-    const lines=providers.map(p=>this._entityName(p.entity_id)+" · "+human(p.status)+
+    const lines=providers.map(p=>this._entityName(p.entity_id)+" · Daily: "+human(p.status)+" · Hourly: "+human(p.hourly_status)+
       (p.status!=="unavailable" ? " · "+temp(p.values?.high_today)+" / "+temp(p.values?.low_today) : ""));
     this._text("weather-details",lines.length ? (a.weather_strategy==="priority"?"Priority order":"Average available providers")+"\n"+lines.join("\n") : "No daily forecast source data");
     this._text("confidence",human(a.confidence)); this._text("learning-confidence",human(a.confidence));
@@ -648,9 +648,17 @@ class PredictiveHVACPanel extends HTMLElement {
     const earlier=history.map(row=>[(row[0]+horizon*3600-origin)/3600,row[({1:4,2:5,4:6})[horizon]]])
       .filter(point=>point[0]>=-4 && point[0]<=0);
     const predicted = [[0,a.indoor],[1,a.predicted_1h],[2,a.predicted_2h],[4,a.predicted_4h]];
+    const actualOutdoor=history.filter(row=>row[0]>=origin-4*3600 && row[0]<=origin)
+      .map(row=>[(row[0]-origin)/3600,row[2]]);
+    if(validNumber(a.outdoor)) actualOutdoor.push([0,a.outdoor]);
+    const forecastOutdoor=(a.hourly_forecast||[]).map(point=>[(point[0]-origin)/3600,point[1]])
+      .filter(point=>point[0]>=0 && point[0]<=4);
+    if(validNumber(a.outdoor)) forecastOutdoor.unshift([0,a.outdoor]);
     this._chart(this.$("prediction-chart"),{
       series:[{points:actual,color:"--ph-accent",gap:26/60},{points:earlier,color:"--ph-heat",gap:26/60,dash:[3,4]},
-              {points:predicted,color:"--ph-cool",dots:true,dash:[6,4]}],
+              {points:predicted,color:"--ph-cool",dots:true,dash:[6,4]},
+              {points:actualOutdoor,color:"--ph-heat",gap:26/60},
+              {points:forecastOutdoor,color:"--ph-heat",dots:true,dash:[8,4],gap:1.5}],
       band, minX:-4,maxX:4, nowLine:0,
       ticks:[-4,-2,0,2,4], label:v=>v===0?"Now":(v>0?"+":"")+v+"h", empty:"Temperature data unavailable"
     });

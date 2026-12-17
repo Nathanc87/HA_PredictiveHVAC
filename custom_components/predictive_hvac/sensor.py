@@ -89,7 +89,7 @@ class HVACSensor(HVACEntity, SensorEntity):
                     "passive_rate", "heat_rate", "cool_rate", "learning_samples", "passive_samples",
                     "heating_samples", "cooling_samples", "similar_samples", "temperature_change",
                     "temperature_change_minutes", "forecast_status", "forecast_age_minutes",
-                    "weather_strategy", "weather_sources", "forecast_contributors", "outdoor_sources",
+                    "weather_strategy", "weather_sources", "forecast_contributors", "outdoor_sources", "hourly_forecast",
                     "ac_mode", "ac_action", "file_status", "last_sample", "observed_at")
             return ({key: data.get(key) for key in keys} | {"temperature_unit": "°C"}
                     | (self.coordinator.controller.snapshot() if self.coordinator.controller else {}))

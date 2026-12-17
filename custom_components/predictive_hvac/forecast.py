@@ -74,3 +74,49 @@ def outdoor_temperature(states, sensor_id, weather_ids, strategy, default_unit):
     if not available:
         return None, []
     return round(sum(v for _, v in available) / len(available), 2), [e for e, _ in available]
+
+def hourly_forecast(items, now, unit):
+    """Validate and normalize hourly temperatures."""
+    points = {}
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        try:
+            at = datetime.fromisoformat(str(item.get("datetime")).replace("Z", "+00:00"))
+            if at.tzinfo is None:
+                continue
+            value = celsius(item.get("temperature"), unit)
+            ts = at.timestamp()
+            if value is not None and now.timestamp() - 3600 <= ts <= now.timestamp() + 30 * 3600:
+                points[ts] = round(value, 2)
+        except (ValueError, TypeError, OverflowError):
+            continue
+    return [[ts, points[ts]] for ts in sorted(points)]
+
+
+def combine_hourly(sources, strategy, now):
+    """Combine hourly providers, with interpolation and priority fallback."""
+    result = []
+    for hour in range(1, 25):
+        ts = now.timestamp() + hour * 3600
+        candidates = []
+        for source in sources:
+            if source.get("hourly_status") not in ("hourly", "cached"):
+                continue
+            points = source.get("hourly", [])
+            before = next((p for p in reversed(points) if p[0] <= ts), None)
+            after = next((p for p in points if p[0] >= ts), None)
+            if before and after and after[0] - before[0] <= 3 * 3600:
+                value = before[1] if before[0] == after[0] else before[1] + (after[1] - before[1]) * (ts - before[0]) / (after[0] - before[0])
+            elif before and ts - before[0] <= 3600:
+                value = before[1]
+            elif after and after[0] - ts <= 3600:
+                value = after[1]
+            else:
+                continue
+            candidates.append((source["hourly_status"], value))
+        fresh = [v for status, v in candidates if status == "hourly"]
+        values = fresh or [v for _, v in candidates]
+        if values:
+            result.append([ts, round(values[0] if strategy == "priority" else sum(values) / len(values), 2)])
+    return result

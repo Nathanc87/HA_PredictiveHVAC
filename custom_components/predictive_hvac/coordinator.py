@@ -16,7 +16,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import (DEFAULTS, DOMAIN, FORECAST_MAX_AGE, FORECAST_SECONDS, INTERVAL,
                     SAMPLE_SECONDS)
-from .forecast import KEYS, daily_forecast, combine_forecasts, outdoor_temperature
+from .forecast import KEYS, daily_forecast, combine_forecasts, outdoor_temperature, hourly_forecast, combine_hourly
 from .configuration import bound_sources, configured_settings, profile_key
 from .history import export_csv, import_csv, merge_samples
 from .model import Sample, celsius, predict
@@ -69,41 +69,50 @@ class HVACCoordinator(DataUpdateCoordinator):
 
     async def _async_provider_forecast(self, entity_id, now):
         ts = now.timestamp()
-        cache = self.forecast_cache.setdefault(entity_id, {
-            "items": [], "at": None, "attempt": None, "failed": False, "unit": None,
-        })
+        provider = {"entity_id": entity_id, "values": dict.fromkeys(KEYS),
+                    "status": "unavailable", "age_minutes": None,
+                    "hourly": [], "hourly_status": "unavailable"}
         weather = self.hass.states.get(entity_id)
         available = weather is not None and weather.state not in ("unknown", "unavailable")
         unit = (weather.attributes.get("temperature_unit") if weather else None) or self.hass.config.units.temperature_unit
-        if not available:
-            # On recovery immediately attempt a fresh forecast.
-            cache["failed"] = True
-            cache["attempt"] = None
-        elif cache["attempt"] is None or ts - cache["attempt"] >= FORECAST_SECONDS:
-            cache["attempt"] = ts
-            try:
-                async with asyncio.timeout(15):
-                    reply = await self.hass.services.async_call(
-                        "weather", "get_forecasts",
-                        {"entity_id": entity_id, "type": "daily"},
-                        blocking=True, return_response=True,
-                    )
-                items = reply.get(entity_id, {}).get("forecast", [])
-                if not isinstance(items, list) or not items:
-                    raise HomeAssistantError("No daily forecast returned")
-                cache.update(items=items, at=ts, failed=False, unit=unit)
-            except (TimeoutError, HomeAssistantError, ValueError, TypeError, AttributeError) as err:
+        for kind in ("daily", "hourly"):
+            cache = self.forecast_cache.setdefault((entity_id, kind), {
+                "items": [], "at": None, "attempt": None, "failed": False, "unit": None,
+            })
+            if not available:
                 cache["failed"] = True
-                _LOGGER.debug("Daily forecast unavailable for %s: %s", entity_id, err)
-        age = None if cache["at"] is None else max(0, ts - cache["at"])
-        values = dict.fromkeys(KEYS)
-        if age is not None and age <= FORECAST_MAX_AGE:
-            values = daily_forecast(cache["items"], now, self.zone, cache["unit"])
-        status = "unavailable"
-        if any(value is not None for value in values.values()):
-            status = "cached" if cache["failed"] else "daily"
-        return {"entity_id": entity_id, "values": values, "status": status,
-                "age_minutes": None if age is None else round(age / 60)}
+                cache["attempt"] = None
+            elif cache["attempt"] is None or ts - cache["attempt"] >= FORECAST_SECONDS:
+                cache["attempt"] = ts
+                try:
+                    async with asyncio.timeout(15):
+                        reply = await self.hass.services.async_call(
+                            "weather", "get_forecasts",
+                            {"entity_id": entity_id, "type": kind},
+                            blocking=True, return_response=True,
+                        )
+                    items = reply.get(entity_id, {}).get("forecast", [])
+                    if not isinstance(items, list) or not items:
+                        raise HomeAssistantError("No forecast returned")
+                    cache.update(items=items, at=ts, failed=False, unit=unit)
+                except (TimeoutError, HomeAssistantError, ValueError, TypeError, AttributeError) as err:
+                    cache["failed"] = True
+                    _LOGGER.debug("%s forecast unavailable for %s: %s", kind, entity_id, err)
+            age = None if cache["at"] is None else max(0, ts - cache["at"])
+            if age is None or age > FORECAST_MAX_AGE:
+                continue
+            if kind == "daily":
+                values = daily_forecast(cache["items"], now, self.zone, cache["unit"])
+                provider["values"] = values
+                if any(v is not None for v in values.values()):
+                    provider["status"] = "cached" if cache["failed"] else "daily"
+                    provider["age_minutes"] = round(age / 60)
+            else:
+                points = hourly_forecast(cache["items"], now, cache["unit"])
+                provider["hourly"] = points
+                if points:
+                    provider["hourly_status"] = "cached" if cache["failed"] else "hourly"
+        return provider
 
     async def _async_forecast(self, now):
         providers = await asyncio.gather(*(
@@ -111,14 +120,15 @@ class HVACCoordinator(DataUpdateCoordinator):
             for entity_id in self.sources["weather_entities"]
         ))
         forecast, status, age, contributors = combine_forecasts(providers, self.sources["weather_strategy"])
-        return forecast, status, age, contributors, providers
+        hourly = combine_hourly(providers, self.sources["weather_strategy"], now)
+        return forecast, status, age, contributors, providers, hourly
 
     async def _async_update_data(self):
         if self.reload_pending and self.data is not None:
             return self.data
         now = dt_util.now().astimezone(self.zone)
         settings = self.settings
-        forecast, forecast_status, age, contributors, providers = await self._async_forecast(now)
+        forecast, forecast_status, age, contributors, providers, hourly = await self._async_forecast(now)
         # A service call can take several seconds. Read the actual source
         # states afterward so a newly available temperature is not missed.
         now = dt_util.now().astimezone(self.zone)
@@ -141,7 +151,7 @@ class HVACCoordinator(DataUpdateCoordinator):
                 sample = Sample(ts, indoor, outdoor, mode, action, stable_since=stable_since, **forecast)
                 self.samples = merge_samples(self.samples, [sample], ts)
             result = await self.hass.async_add_executor_job(
-                predict, list(self.samples), indoor, outdoor, now, forecast, settings, mode, self.zone
+                predict, list(self.samples), indoor, outdoor, now, {**forecast, 'hourly': hourly}, settings, mode, self.zone
             )
             if sampled:
                 # Save the forecast as issued at this timestamp. Never
@@ -156,7 +166,7 @@ class HVACCoordinator(DataUpdateCoordinator):
         }
         result.update(control, observed_at=ts, forecast_status=forecast_status, forecast_age_minutes=age,
                       weather_strategy=settings["weather_strategy"], weather_sources=providers,
-                      forecast_contributors=contributors, outdoor_sources=outdoor_sources,
+                      forecast_contributors=contributors, outdoor_sources=outdoor_sources, hourly_forecast=hourly,
                       **forecast, ac_mode=mode, ac_action=action, file_status=self.file_status,
                       last_sample=None if not self.samples else datetime.fromtimestamp(self.samples[-1].ts, self.zone).isoformat())
         return result
