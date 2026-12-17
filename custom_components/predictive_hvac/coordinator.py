@@ -8,6 +8,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
@@ -22,7 +23,9 @@ _LOGGER = logging.getLogger(__name__)
 
 class HVACCoordinator(DataUpdateCoordinator):
     def __init__(self, hass, entry):
-        super().__init__(hass, _LOGGER, config_entry=entry, name=entry.title, update_interval=INTERVAL)
+        super().__init__(hass, _LOGGER, config_entry=entry, name=entry.title,
+                         update_interval=INTERVAL,
+                         request_refresh_debouncer=Debouncer(hass, _LOGGER, cooldown=30, immediate=True))
         self.entry = entry
         self.zone = ZoneInfo(hass.config.time_zone)
         self.store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}")
@@ -80,8 +83,13 @@ class HVACCoordinator(DataUpdateCoordinator):
 
     async def _async_update_data(self):
         now = dt_util.now().astimezone(self.zone)
-        ts = now.timestamp()
         settings = self.settings
+        weather = self.hass.states.get(settings["weather"])
+        forecast, forecast_status, age = await self._async_forecast(weather, now)
+        # A service call can take several seconds. Read the actual source
+        # states afterward so a newly available temperature is not missed.
+        now = dt_util.now().astimezone(self.zone)
+        ts = now.timestamp()
         inside = self.hass.states.get(settings["indoor"])
         weather = self.hass.states.get(settings["weather"])
         climate = self.hass.states.get(settings["climate"])
@@ -93,9 +101,10 @@ class HVACCoordinator(DataUpdateCoordinator):
         mode = climate.state if climate else "unknown"
         action = climate.attributes.get("hvac_action") if climate else None
         stable_since = climate.last_changed.timestamp() if climate else None
-        forecast, forecast_status, age = await self._async_forecast(weather, now)
         async with self.lock:
-            if not self.samples or ts - self.samples[-1].ts >= SAMPLE_SECONDS - 3:
+            # Do not let a missing startup reading delay the first valid one.
+            if indoor is not None and (not self.samples or self.samples[-1].indoor is None
+                                       or ts - self.samples[-1].ts >= SAMPLE_SECONDS - 3):
                 sample = Sample(ts, indoor, outdoor, mode, action, stable_since=stable_since, **forecast)
                 self.samples = merge_samples(self.samples, [sample], ts)
                 await self.async_save()

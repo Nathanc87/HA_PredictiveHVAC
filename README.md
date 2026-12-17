@@ -102,7 +102,8 @@ converted by HA according to its unit settings.
 
 ## Learning and historical data
 
-- Read current states every five minutes and retain a sample approximately every
+- Read current states every five minutes or when a relevant source changes (debounced).
+  Refresh again after HA startup and retain a valid indoor sample approximately every
   fifteen minutes. Daily forecast refresh is attempted every 30 minutes; a
   last-good forecast is usable for at most two hours. Forecast rows are matched
   by local calendar date, not their position. Unknown lows are not replaced
@@ -163,6 +164,9 @@ storage is distinct from any previous notify-based logging automation. Keep
 the old YAML logging in place until you have confirmed import and new sampling.
 
 ## Releases
+
+Version 0.2.1 refreshes on selected source changes and after HA startup, so a
+late-restoring temperature sensor does not leave the recommendation unknown.
 
 Version 0.2.0 adds an automatically registered sidebar panel, local history graph,
 atomic settings editor and learning controls.
