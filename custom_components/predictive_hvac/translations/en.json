@@ -3,22 +3,27 @@
     "step": {
       "user": {
         "title": "Predictive HVAC",
-        "description": "Select your indoor temperature, daily weather and climate entities. This integration only makes recommendations; existing solar automation remains in control.",
+        "description": "Select indoor temperature, weather and climate entities. Control is disabled by default.",
         "data": {
           "name": "Name",
           "indoor": "Indoor temperature sensor",
           "weather": "Weather entity",
           "climate": "Air conditioner / heater",
-          "comfort_min": "Comfort minimum (°C)",
-          "comfort_max": "Comfort maximum (°C)",
+          "comfort_min": "Comfort minimum (\u00b0C)",
+          "comfort_max": "Comfort maximum (\u00b0C)",
           "horizon": "Prediction horizon (hours)",
-          "prediction_margin": "Forecast comfort margin (°C)"
+          "prediction_margin": "Forecast comfort margin (\u00b0C)"
         }
       }
     },
     "error": {
-      "invalid_limits": "Maximum must be at least 0.5 °C above minimum.",
-      "entity_missing": "One or more selected entities cannot be found."
+      "invalid_limits": "Maximum must be at least 0.5 \u00b0C above minimum.",
+      "entity_missing": "Select an existing source entity.",
+      "recursive_source": "Select an original sensor, not a Predictive HVAC entity.",
+      "duplicate_climate": "This climate is already configured.",
+      "invalid_permission": "Select an external permission entity before enabling control.",
+      "unsupported_climate": "Climate must support heat, cool and off.",
+      "unsupported_option": "Selected fan or swing mode is not available."
     },
     "abort": {
       "already_configured": "This HVAC entity is already configured."
@@ -27,17 +32,32 @@
   "options": {
     "step": {
       "init": {
-        "title": "Predictive HVAC limits",
+        "title": "Predictive HVAC settings",
         "data": {
-          "comfort_min": "Comfort minimum (°C)",
-          "comfort_max": "Comfort maximum (°C)",
+          "comfort_min": "Comfort minimum (\u00b0C)",
+          "comfort_max": "Comfort maximum (\u00b0C)",
           "horizon": "Prediction horizon (hours)",
-          "prediction_margin": "Forecast comfort margin (°C)"
-        }
+          "prediction_margin": "Forecast comfort margin (\u00b0C)",
+          "indoor": "Indoor temperature sensor",
+          "weather": "Weather entity",
+          "climate": "Climate entity",
+          "permission": "External run permission",
+          "control_enabled": "Enable climate control",
+          "apply_target": "Apply comfort target",
+          "minimum_off_minutes": "Minimum off time (minutes)",
+          "minimum_mode_minutes": "Minimum heat/cool mode hold (minutes)"
+        },
+        "description": "Control is disabled when source or permission entities change. Re-enable it after checking the connections. OFF permission stops the AC; ON permits the predictive mode."
       }
     },
     "error": {
-      "invalid_limits": "Maximum must be at least 0.5 °C above minimum."
+      "invalid_limits": "Maximum must be at least 0.5 \u00b0C above minimum.",
+      "entity_missing": "Select an existing source entity.",
+      "recursive_source": "Select an original sensor, not a Predictive HVAC entity.",
+      "duplicate_climate": "This climate is already configured.",
+      "invalid_permission": "Select an external permission entity before enabling control.",
+      "unsupported_climate": "Climate must support heat, cool and off.",
+      "unsupported_option": "Selected fan or swing mode is not available."
     }
   }
 }

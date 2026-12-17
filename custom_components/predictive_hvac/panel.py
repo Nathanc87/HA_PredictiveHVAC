@@ -11,10 +11,12 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, DEFAULTS, PANEL_URL, VERSION
+from .configuration import CONTROL_DEFAULTS, SOURCE_KEYS, configured_settings, source_reconfigured
+from .validation import validate_sources, validate_control
 
 
 def register_commands(hass):
-    for command in (ws_snapshot, ws_settings, ws_csv):
+    for command in (ws_snapshot, ws_settings, ws_configuration, ws_csv):
         websocket_api.async_register_command(hass, command)
 
 
@@ -63,7 +65,8 @@ def _settings(coordinator):
 
 def _history(samples, now, hours):
     cutoff = now - hours * 3600
-    return [[s.ts, s.indoor, s.outdoor, s.mode] for s in samples if cutoff <= s.ts <= now + 60]
+    return [[s.ts, s.indoor, s.outdoor, s.mode, s.predicted_1h, s.predicted_2h, s.predicted_4h]
+            for s in samples if cutoff <= s.ts <= now + 60]
 
 
 @websocket_api.websocket_command({
@@ -91,8 +94,10 @@ async def ws_snapshot(hass, connection, msg):
             reply["selected"] = {
                 **_entry_description(hass, entry),
                 "settings": _settings(c),
-                "sources": {key: entry.data[key] for key in ("indoor", "weather", "climate")},
-                "current": dict(c.data or {}),
+                "sources": {key: c.sources[key] for key in SOURCE_KEYS},
+                "configuration": {key: configured_settings(entry)[key] for key in (*SOURCE_KEYS, *CONTROL_DEFAULTS)},
+                "control": c.controller.snapshot(),
+                "current": dict(c.data or {}) | c.controller.snapshot(),
                 "history": _history(c.samples, now, msg["hours"]),
                 "history_hours": msg["hours"],
                 "history_end": now,
@@ -127,6 +132,40 @@ async def ws_settings(hass, connection, msg):
     hass.config_entries.async_update_entry(entry, options={**entry.options, **values})
     await entry.runtime_data.async_request_refresh()
     connection.send_result(msg["id"], _settings(entry.runtime_data))
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): f"{DOMAIN}/panel_configuration",
+    vol.Required("entry_id"): str,
+    vol.Required("indoor"): str,
+    vol.Required("weather"): str,
+    vol.Required("climate"): str,
+    vol.Required("permission"): str,
+    vol.Required("control_enabled"): bool,
+    vol.Required("minimum_off_minutes"): vol.All(vol.Coerce(int), vol.Range(min=3, max=60)),
+    vol.Required("minimum_mode_minutes"): vol.All(vol.Coerce(int), vol.Range(min=5, max=180)),
+    vol.Required("apply_target"): bool,
+    vol.Required("fan_mode"): str,
+    vol.Required("swing_mode"): str,
+})
+@websocket_api.async_response
+async def ws_configuration(hass, connection, msg):
+    """Persist connections/control. A source change always disarms control."""
+    entry = _get_entry(hass, connection, msg)
+    if entry is None:
+        return
+    current = configured_settings(entry)
+    values = {key: msg[key] for key in (*SOURCE_KEYS, *CONTROL_DEFAULTS)}
+    changed = source_reconfigured(current, values)
+    if changed:
+        values["control_enabled"] = False
+    merged = {**current, **values}
+    error = validate_sources(hass, entry, merged) or validate_control(hass, merged)
+    if error:
+        connection.send_error(msg["id"], error[0], error[1])
+        return
+    hass.config_entries.async_update_entry(entry, options={**entry.options, **values})
+    connection.send_result(msg["id"], {"configuration": values, "reloading": changed})
 
 
 @websocket_api.websocket_command({

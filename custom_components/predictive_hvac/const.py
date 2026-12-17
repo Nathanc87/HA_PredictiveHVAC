@@ -2,7 +2,7 @@
 from datetime import timedelta
 
 DOMAIN = "predictive_hvac"
-PLATFORMS = ["sensor", "number", "button"]
+PLATFORMS = ["sensor", "number", "button", "switch"]
 INTERVAL = timedelta(minutes=5)
 SAMPLE_SECONDS = 15 * 60
 FORECAST_SECONDS = 30 * 60
@@ -16,5 +16,5 @@ DEFAULTS = {
     "prediction_margin": 0.25,
 }
 CARD_URL = "/predictive_hvac/predictive-hvac-card.js"
-VERSION = "0.2.1"
+VERSION = "0.3.0"
 PANEL_URL = "/predictive_hvac/predictive-hvac-panel.js"

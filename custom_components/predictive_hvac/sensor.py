@@ -32,6 +32,8 @@ OTHERS = {
     "forecast_age_minutes": ("Forecast age", "min", "mdi:timer-outline"),
     "ac_mode": ("Actual HVAC mode", None, "mdi:air-conditioner"),
     "ac_action": ("Actual HVAC action", None, "mdi:air-conditioner"),
+    "control_status": ("Control status", None, "mdi:thermostat-auto"),
+    "permission_state": ("Run permission", None, "mdi:shield-check-outline"),
     "file_status": ("CSV status", None, "mdi:file-delimited-outline"),
     "last_sample": ("Last learning sample", None, "mdi:clock-outline"),
 }
@@ -60,6 +62,8 @@ class HVACSensor(HVACEntity, SensorEntity):
 
     @property
     def native_value(self):
+        if self.key in ("control_status", "permission_state") and self.coordinator.controller:
+            return self.coordinator.controller.snapshot().get(self.key)
         return self.coordinator.data.get(self.key)
 
     @property
@@ -73,6 +77,7 @@ class HVACSensor(HVACEntity, SensorEntity):
                     "passive_rate", "heat_rate", "cool_rate", "learning_samples", "passive_samples",
                     "heating_samples", "cooling_samples", "similar_samples", "temperature_change",
                     "temperature_change_minutes", "forecast_status", "forecast_age_minutes",
-                    "ac_mode", "ac_action", "file_status", "last_sample")
-            return {key: data.get(key) for key in keys} | {"temperature_unit": "°C"}
+                    "ac_mode", "ac_action", "file_status", "last_sample", "observed_at")
+            return ({key: data.get(key) for key in keys} | {"temperature_unit": "°C"}
+                    | (self.coordinator.controller.snapshot() if self.coordinator.controller else {}))
         return None

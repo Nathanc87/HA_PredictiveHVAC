@@ -12,7 +12,7 @@ from .model import Sample, numeric
 FIELDS = ["timestamp", "indoor_temperature", "outdoor_temperature", "forecast_high_today",
           "forecast_low_today", "forecast_high_tomorrow", "forecast_low_tomorrow",
           "temperature_change", "ac_state", "ac_action", "predictive_mode", "heat_score", "cool_score",
-          "stable_since"]
+          "stable_since", "predicted_1h", "predicted_2h", "predicted_4h"]
 
 def merge_samples(existing: list[Sample], incoming: list[Sample], now: float) -> list[Sample]:
     # Existing entries win exact timestamp duplicates. Drop future and expired rows.
@@ -36,7 +36,7 @@ def import_csv(path: Path, zone: ZoneInfo) -> tuple[list[Sample], int]:
             if not row or row[0].strip().lower() in ("timestamp", "datetime", "time", "date"):
                 continue
             try:
-                if len(row) not in (11, 13, 14):
+                if len(row) not in (11, 13, 14, 17):
                     raise ValueError("Malformed row")
                 stamp = datetime.fromisoformat(row[0].strip().replace("Z", "+00:00"))
                 if stamp.tzinfo is None:
@@ -52,11 +52,12 @@ def import_csv(path: Path, zone: ZoneInfo) -> tuple[list[Sample], int]:
                 def forecast(i):
                     value = numeric(row[i])
                     # Zero was also used by early logger versions for missing lows.
-                    return None if len(row) != 14 and value in (-1, 0) else value
-                stable = numeric(row[13], 0, 4e9) if len(row) == 14 else None
+                    return None if len(row) < 14 and value in (-1, 0) else value
+                stable = numeric(row[13], 0, 4e9) if len(row) >= 14 else None
                 samples.append(Sample(stamp.timestamp(), indoor, outdoor, mode,
                                       action if action in ("heating", "cooling", "idle", "off") else None,
-                                      forecast(3), forecast(4), forecast(5), forecast(6), stable))
+                                      forecast(3), forecast(4), forecast(5), forecast(6), stable,
+                                      *(numeric(row[i]) if len(row) == 17 else None for i in (14, 15, 16))))
             except (ValueError, IndexError, OverflowError, OSError):
                 rejected += 1
     return samples, rejected
@@ -69,5 +70,6 @@ def export_csv(path: Path, samples: list[Sample]) -> None:
         for s in samples:
             writer.writerow([datetime.fromtimestamp(s.ts, timezone.utc).isoformat(), s.indoor,
                              s.outdoor, s.high_today, s.low_today, s.high_tomorrow, s.low_tomorrow,
-                             None, s.mode, s.action, None, None, None, s.stable_since])
+                             None, s.mode, s.action, None, None, None, s.stable_since,
+                             s.predicted_1h, s.predicted_2h, s.predicted_4h])
     tmp.replace(path)

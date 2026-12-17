@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime
+from dataclasses import replace
 import logging
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -16,6 +17,7 @@ from homeassistant.util import dt as dt_util
 from .const import (DEFAULTS, DOMAIN, FORECAST_MAX_AGE, FORECAST_SECONDS, INTERVAL,
                     SAMPLE_SECONDS)
 from .forecast import KEYS, daily_forecast
+from .configuration import bound_sources, configured_settings, profile_key
 from .history import export_csv, import_csv, merge_samples
 from .model import Sample, celsius, predict
 
@@ -29,7 +31,12 @@ class HVACCoordinator(DataUpdateCoordinator):
         self.entry = entry
         self.zone = ZoneInfo(hass.config.time_zone)
         self.store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}")
+        self.sources = bound_sources(configured_settings(entry))
+        self.profile = profile_key(self.sources)
+        self.profiles = {}
         self.samples: list[Sample] = []
+        self.controller = None
+        self.reload_pending = False
         self.lock = asyncio.Lock()
         self.forecast_items = []
         self.forecast_at = None
@@ -39,16 +46,28 @@ class HVACCoordinator(DataUpdateCoordinator):
 
     @property
     def settings(self):
-        return {**DEFAULTS, **self.entry.data, **self.entry.options}
+        return {**configured_settings(self.entry), **self.sources}
 
     async def async_load(self):
         data = await self.store.async_load()
         if data:
-            self.samples = merge_samples([], [Sample(**s) for s in data.get("samples", [])],
-                                         dt_util.utcnow().timestamp())
+            profiles = data.get("profiles")
+            if profiles is None:
+                # v0.2.x stored one sample list, associated with the originally
+                # configured source entities. Preserve it on upgrade.
+                profiles = {profile_key(self.entry.data): data.get("samples", [])}
+            now = dt_util.utcnow().timestamp()
+            self.profiles = {key: merge_samples([], [Sample(**s) for s in rows], now)
+                             for key, rows in profiles.items()}
+            self.samples = self.profiles.get(self.profile, [])
 
     async def async_save(self):
-        await self.store.async_save({"samples": [s.to_dict() for s in self.samples]})
+        self.profiles[self.profile] = self.samples
+        now = dt_util.utcnow().timestamp()
+        self.profiles = {key: merge_samples([], rows, now) for key, rows in self.profiles.items()}
+        await self.store.async_save({"profiles": {
+            key: [s.to_dict() for s in rows] for key, rows in self.profiles.items() if rows
+        }})
 
     async def _async_forecast(self, weather, now):
         ts = now.timestamp()
@@ -58,10 +77,10 @@ class HVACCoordinator(DataUpdateCoordinator):
                 async with asyncio.timeout(15):
                     reply = await self.hass.services.async_call(
                         "weather", "get_forecasts",
-                        {"entity_id": self.entry.data["weather"], "type": "daily"},
+                        {"entity_id": self.sources["weather"], "type": "daily"},
                         blocking=True, return_response=True,
                     )
-                items = reply.get(self.entry.data["weather"], {}).get("forecast", [])
+                items = reply.get(self.sources["weather"], {}).get("forecast", [])
                 if not isinstance(items, list) or not items:
                     raise HomeAssistantError("No daily forecast returned")
                 self.forecast_items = items
@@ -82,6 +101,8 @@ class HVACCoordinator(DataUpdateCoordinator):
         return values, status, round(age / 60)
 
     async def _async_update_data(self):
+        if self.reload_pending and self.data is not None:
+            return self.data
         now = dt_util.now().astimezone(self.zone)
         settings = self.settings
         weather = self.hass.states.get(settings["weather"])
@@ -103,16 +124,27 @@ class HVACCoordinator(DataUpdateCoordinator):
         stable_since = climate.last_changed.timestamp() if climate else None
         async with self.lock:
             # Do not let a missing startup reading delay the first valid one.
-            if indoor is not None and (not self.samples or self.samples[-1].indoor is None
-                                       or ts - self.samples[-1].ts >= SAMPLE_SECONDS - 3):
+            sampled = indoor is not None and (not self.samples or self.samples[-1].indoor is None
+                                               or ts - self.samples[-1].ts >= SAMPLE_SECONDS - 3)
+            if sampled:
                 sample = Sample(ts, indoor, outdoor, mode, action, stable_since=stable_since, **forecast)
                 self.samples = merge_samples(self.samples, [sample], ts)
-                await self.async_save()
             result = await self.hass.async_add_executor_job(
                 predict, list(self.samples), indoor, outdoor, now, forecast, settings, mode, self.zone
             )
-        result.update(forecast, forecast_status=forecast_status, forecast_age_minutes=age,
-                      ac_mode=mode, ac_action=action, file_status=self.file_status,
+            if sampled:
+                # Save the forecast as issued at this timestamp. Never
+                # reconstruct past forecasts from future measurements.
+                self.samples[-1] = replace(self.samples[-1], **{
+                    key: result[key] for key in ("predicted_1h", "predicted_2h", "predicted_4h")
+                })
+                await self.async_save()
+        control = self.controller.snapshot() if self.controller else {
+            "control_enabled": settings["control_enabled"], "permission_state": "unknown",
+            "control_status": "Control not initialized",
+        }
+        result.update(control, observed_at=ts, forecast_status=forecast_status, forecast_age_minutes=age,
+                      **forecast, ac_mode=mode, ac_action=action, file_status=self.file_status,
                       last_sample=None if not self.samples else datetime.fromtimestamp(self.samples[-1].ts, self.zone).isoformat())
         return result
 

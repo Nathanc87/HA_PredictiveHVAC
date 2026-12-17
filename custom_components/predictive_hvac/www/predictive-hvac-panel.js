@@ -75,6 +75,12 @@ const styles = `
   .swatch.outdoor { background:var(--ph-heat); }
   .swatch.band { height:9px; background:var(--ph-green); opacity:.35; }
   .swatch.predicted { background:var(--ph-cool); }
+  .swatch.previous { background:var(--ph-heat); }
+  .toggle-row { display:flex; align-items:center; gap:10px; padding:13px 0; font-size:14px; }
+  .toggle-row input { accent-color:var(--ph-accent); width:18px; height:18px; }
+  .source label { display:block; font-size:13px; font-weight:500; margin-bottom:7px; }
+  .source select { width:100%; min-width:0; }
+
   .pill { display:inline-flex; align-items:center; gap:5px; font-size:12px; font-weight:500; color:var(--ph-muted); }
   .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--ph-muted); }
   .dot.good { background:var(--ph-green); } .dot.warn { background:var(--ph-heat); }
@@ -149,7 +155,7 @@ class PredictiveHVACPanel extends HTMLElement {
       this._load();
     }
     if (!this._timer) this._timer = setInterval(() => {
-      if (this._hass && !this._busy && !this._dirty && !document.hidden) this._load({quiet:true});
+      if (this._hass && !this._busy && !this._dirty && !this._dirtyConfig && !document.hidden) this._load({quiet:true});
     }, 60000);
     if (!this._resize) {
       this._resize = new ResizeObserver(() => this._drawCharts());
@@ -169,7 +175,7 @@ class PredictiveHVACPanel extends HTMLElement {
       <main>
         <div id="message" class="warning" role="status">Loading Predictive HVAC…</div>
         <div id="content" hidden>
-          <div class="intro"><div><h2 id="system-name">Overview</h2><p class="muted">Solar automation controls AC power.</p></div>
+          <div class="intro"><div><h2 id="system-name">Overview</h2><p class="muted"><span id="control-summary">External run permission controls AC power.</span></p></div>
             <div class="pill"><span id="live-dot" class="dot"></span><span id="live-status">Loading</span></div></div>
           <nav class="tabs" role="tablist" aria-label="Predictive HVAC sections">
             <button class="tab" id="tab-overview" role="tab" aria-selected="true" data-tab="overview">Overview</button>
@@ -184,7 +190,9 @@ class PredictiveHVACPanel extends HTMLElement {
                 <div><div class="score-meta"><span>Heat score</span><strong id="heat-score">—</strong></div><div class="track"><div id="heat-bar" class="bar"></div></div></div>
                 <div><div class="score-meta"><span>Cool score</span><strong id="cool-score">—</strong></div><div class="track"><div id="cool-bar" class="bar cool"></div></div></div>
                 </div><div class="divider"></div>
-                <div class="metricset">${metric("Solar operating mode","preferred-mode")}${metric("Actual AC mode","actual-mode")}</div>
+                <div class="metricset">${metric("Preferred mode","preferred-mode")}${metric("Actual AC mode","actual-mode")}</div>
+                <div class="divider"></div><div class="metricset">${metric("Climate control","control-enabled")}${metric("Run permission","run-permission")}</div>
+                <p class="muted" id="control-status">—</p>
               </div>
               <div class="card span-4"><h3>Current conditions</h3>
                 <div class="metricset">${metric("Indoor temperature","indoor","hero")}${metric("Outdoor temperature","outdoor","hero")}</div>
@@ -194,9 +202,11 @@ class PredictiveHVACPanel extends HTMLElement {
                 <div class="metricset">${metric("Today's high","high-today")}${metric("Today's low","low-today")}${metric("Tomorrow's high","high-tomorrow")}${metric("Tomorrow's low","low-tomorrow")}</div>
                 <div class="divider"></div><span class="muted" id="forecast-age">—</span>
               </div>
-              <div class="card span-7"><div class="card-head"><h3>Indoor temperature prediction</h3><span class="muted">AC off</span></div>
-                <canvas id="prediction-chart" role="img" aria-label="Indoor temperature predicted over the next four hours"></canvas>
-                <div class="legend"><span><i class="swatch predicted"></i>Predicted indoor</span><span><i class="swatch band"></i>Comfort band</span></div>
+              <div class="card span-7"><div class="card-head"><h3>Indoor temperature: actual vs predicted</h3>
+                <select id="comparison-horizon" aria-label="Compare historical forecast horizon"><option value="1">1h forecast</option><option value="2">2h forecast</option><option value="4">4h forecast</option></select></div>
+                <canvas id="prediction-chart" role="img" aria-label="Measured indoor temperature in the last four hours and stored and future predictions"></canvas>
+                <div class="legend"><span><i class="swatch"></i>Actual indoor</span><span><i class="swatch previous"></i>Earlier forecast</span><span><i class="swatch predicted"></i>Current outlook</span><span><i class="swatch band"></i>Comfort band</span></div>
+                <p class="muted" id="forecast-comparison">Forecasts assume AC off. Actual readings may include HVAC operation.</p>
                 <div class="divider"></div><div class="metricset three">${metric("In 1 hour","predicted-1")}${metric("In 2 hours","predicted-2")}${metric("In 4 hours","predicted-4")}</div>
               </div>
               <div class="card span-5"><h3>Learning summary</h3><div class="metricset">
@@ -242,11 +252,27 @@ class PredictiveHVACPanel extends HTMLElement {
                 <p id="settings-status" class="status" role="status"></p></form>
               </div>
               <div class="card span-5"><h3>Connected entities</h3>
-                <div class="source"><span class="label">Indoor temperature</span><code id="source-indoor">—</code></div>
-                <div class="source"><span class="label">Weather</span><code id="source-weather">—</code></div>
-                <div class="source"><span class="label">Climate</span><code id="source-climate">—</code></div>
-                <div class="source"><span class="label">Recommended mode sensor</span><code id="source-mode">—</code></div>
-                <div class="buttons"><a href="/config/integrations/integration/predictive_hvac">Open integration settings</a></div>
+                <form id="configuration-form">
+                  <div class="source"><label for="source-indoor">Indoor temperature</label><select id="source-indoor" required></select></div>
+                  <div class="source"><label for="source-weather">Weather</label><select id="source-weather" required></select></div>
+                  <div class="source"><label for="source-climate">Climate</label><select id="source-climate" required></select></div>
+                  <div class="source"><label for="source-permission">External run permission</label><select id="source-permission"></select>
+                    <p class="muted">ON permits the AC to run. OFF stops it. Unavailable permission pauses control.</p></div>
+                  <div class="source"><span class="label">Recommended mode sensor</span><code id="source-mode">—</code></div>
+                  <h3 style="margin-top:20px">Climate control</h3>
+                  <label class="toggle-row"><input type="checkbox" id="enable-control"> Enable climate control</label>
+                  <p class="muted">Disable your previous automation that directly controls the AC before enabling. If control is off, learning continues and no AC commands are sent.</p>
+                  <div class="settings-grid">
+                    <div class="field"><label for="min-off">Minimum off time (min)</label><input type="number" id="min-off" min="3" max="60" step="1" required></div>
+                    <div class="field"><label for="min-mode">Minimum mode hold (min)</label><input type="number" id="min-mode" min="5" max="180" step="1" required></div>
+                    <div class="field"><label for="fan-mode">Fan mode</label><select id="fan-mode"></select></div>
+                    <div class="field"><label for="swing-mode">Swing mode</label><select id="swing-mode"></select></div>
+                  </div>
+                  <label class="toggle-row"><input type="checkbox" id="apply-target"> Apply comfort target</label>
+                  <p class="muted">Changes to connected entities disarm control. Each indoor/weather/climate combination keeps its own learning history.</p>
+                  <div class="buttons"><button class="btn primary" id="save-configuration" type="submit">Save connections &amp; control</button><button class="btn" id="reset-configuration" type="button">Revert</button></div>
+                  <p class="status" id="configuration-status" role="status"></p>
+                </form>
               </div>
             </div>
           </section>
@@ -257,7 +283,7 @@ class PredictiveHVACPanel extends HTMLElement {
     this.$("menu").narrow = this._narrow;
     root.querySelectorAll("[data-tab]").forEach(button => button.addEventListener("click", () => this._selectTab(button.dataset.tab)));
     this.$("entry-select").addEventListener("change", event => {
-      this._dirty = false; this._entry = null; this._lastState = null;
+      this._dirty = false; this._dirtyConfig = false; this._entry = null; this._lastState = null;
       this._message("Loading HVAC system…"); this._load({entryId:event.target.value});
     });
     this.$("history-range").addEventListener("change", event => {
@@ -265,6 +291,11 @@ class PredictiveHVACPanel extends HTMLElement {
       this._load({quiet:true, keepForm:true});
     });
     this.$("show-outdoor").addEventListener("change", () => this._drawCharts());
+    this.$("comparison-horizon").addEventListener("change", () => this._drawCharts());
+    this.$("configuration-form").addEventListener("input", () => {this._dirtyConfig=true;this._status("configuration-status","Unsaved changes");});
+    this.$("source-climate").addEventListener("change", () => this._fillClimateChoices("", ""));
+    this.$("configuration-form").addEventListener("submit", event => {event.preventDefault();this._saveConfiguration();});
+    this.$("reset-configuration").addEventListener("click", () => {this._dirtyConfig=false;this._fillConfiguration();this._status("configuration-status","");});
     this.$("settings-form").addEventListener("input", () => { this._dirty = true; this._status("settings-status", "Unsaved changes"); });
     this.$("settings-form").addEventListener("submit", event => {event.preventDefault(); this._saveSettings();});
     this.$("reset-settings").addEventListener("click", () => {this._dirty = false; this._fillSettings(); this._status("settings-status","");});
@@ -312,10 +343,11 @@ class PredictiveHVACPanel extends HTMLElement {
       selector.value = this._entry.entry_id;
       this.$("content").hidden = false; this._message("",false);
       this._text("system-name",this._entry.name);
-      for (const key of ["indoor","weather","climate"]) this._text("source-" + key,this._entry.sources[key]);
       this._text("source-mode",this._entry.mode_entity);
       if (!this._dirty && !keepForm) this._fillSettings();
+      if (!this._dirtyConfig && !keepForm) this._fillConfiguration();
       this._renderLive();
+      return true;
     } catch (error) {
       if (request !== this._request || !this.isConnected) return;
       // Keep the last snapshot visible if only a refresh failed.
@@ -343,6 +375,11 @@ class PredictiveHVACPanel extends HTMLElement {
     this._text("mode",human(mode)); this._text("reason",a.reason || "—");
     this._text("preferred-mode",human(a.preferred_mode)); this._text("actual-mode",human(a.ac_mode));
     this._text("actual-action",human(a.ac_action));
+    const control = a.control_enabled ?? this._entry.control?.control_enabled ?? false;
+    this._text("control-enabled",control ? "Enabled" : "Disabled");
+    this._text("run-permission",human(a.permission_state || this._entry.control?.permission_state));
+    this._text("control-status",a.control_status || this._entry.control?.control_status || "Learning only");
+    this._text("control-summary",control ? "External run permission controls AC power." : "Learning only — AC control disabled.");
     for (const type of ["heat","cool"]) {
       const v = a[type+"_score"];
       this._text(type + "-score",validNumber(v) ? number(v) + " / 10" : "—");
@@ -402,8 +439,72 @@ class PredictiveHVACPanel extends HTMLElement {
     } catch (error) { this._status("settings-status",this._error(error),true); }
     finally {this._busy = false;this._setBusy(false);}
   }
+  _options(id, items, selected, blankLabel = "") {
+    const select = this.$(id);
+    const choices = [...items];
+    if (selected && !choices.some(item=>item[0]===selected)) choices.unshift([selected,selected+" (unavailable)"]);
+    if (blankLabel) choices.unshift(["",blankLabel]);
+    select.replaceChildren(...choices.map(([value,label]) => {
+      const option=document.createElement("option"); option.value=value;option.textContent=label;return option;
+    }));
+    select.value=selected||"";
+  }
+  _fillClimateChoices(fan,swing) {
+    const attrs=this._hass?.states[this.$("source-climate").value]?.attributes || {};
+    for (const [id,values,selected] of [["fan-mode",attrs.fan_modes,fan],["swing-mode",attrs.swing_modes,swing]]) {
+      this._options(id,(values||[]).map(v=>[v,human(v)]),selected,"Unchanged");
+    }
+  }
+  _fillConfiguration() {
+    const c=this._entry?.configuration;
+    if (!c) return;
+    const entities=Object.entries(this._hass?.states||{});
+    const list=filter=>entities.filter(filter).map(([id,state])=>[id,(state.attributes.friendly_name||id)+" · "+id]).sort((a,b)=>a[1].localeCompare(b[1]));
+    this._options("source-indoor",list(([id,state])=>id.startsWith("sensor.") && state.attributes.device_class==="temperature" && !id.startsWith("sensor.predictive_hvac_")),c.indoor);
+    this._options("source-weather",list(([id])=>id.startsWith("weather.")),c.weather);
+    this._options("source-climate",list(([id])=>id.startsWith("climate.")),c.climate);
+    this._options("source-permission",list(([id])=>/^(binary_sensor|input_boolean|switch)\./.test(id) && !id.startsWith("switch.predictive_hvac_")),c.permission,"Not configured");
+    this._fillClimateChoices(c.fan_mode,c.swing_mode);
+    this.$("enable-control").checked=Boolean(c.control_enabled);
+    this.$("apply-target").checked=Boolean(c.apply_target);
+    this.$("min-off").value=c.minimum_off_minutes;
+    this.$("min-mode").value=c.minimum_mode_minutes;
+  }
+  async _saveConfiguration() {
+    if(this._busy||!this._entry) return;
+    const values={
+      indoor:this.$("source-indoor").value,weather:this.$("source-weather").value,
+      climate:this.$("source-climate").value,permission:this.$("source-permission").value,
+      control_enabled:this.$("enable-control").checked,apply_target:this.$("apply-target").checked,
+      minimum_off_minutes:Number(this.$("min-off").value),minimum_mode_minutes:Number(this.$("min-mode").value),
+      fan_mode:this.$("fan-mode").value,swing_mode:this.$("swing-mode").value
+    };
+    if(values.control_enabled && !values.permission) {
+      this._status("configuration-status","Select a run permission entity before enabling control.",true);return;
+    }
+    this._busy=true;this._setBusy(true);this._status("configuration-status","Saving…");
+    try {
+      const entryId=this._entry.entry_id;
+      const reply=await this._hass.callWS({type:"predictive_hvac/panel_configuration",entry_id:entryId,...values});
+      this._entry.configuration=reply.configuration;this._dirtyConfig=false;this._fillConfiguration();
+      if(reply.reloading) {
+        this._status("configuration-status","Connections saved. Reloading integration; climate control is disabled.");
+        for(let i=0;i<5;i++) {
+          await new Promise(resolve=>setTimeout(resolve,1200));
+          if(await this._load({quiet:true,entryId})) {
+            if(this._entry.sources.climate===values.climate && this._entry.sources.indoor===values.indoor &&
+               this._entry.sources.weather===values.weather) break;
+          }
+        }
+        this._status("configuration-status","Connections saved. Check sources, then enable climate control if desired.");
+      } else {
+        await this._load({quiet:true,entryId});this._status("configuration-status","Settings saved.");
+      }
+    } catch(error) {this._status("configuration-status",this._error(error),true);}
+    finally{this._busy=false;this._setBusy(false);}
+  }
   _setBusy(value) {
-    for (const id of ["save-settings","reset-settings","import-csv","export-csv","entry-select","comfort-min","comfort-max","horizon","margin"])
+    for (const id of ["save-settings","reset-settings","import-csv","export-csv","entry-select","comfort-min","comfort-max","horizon","margin","save-configuration","reset-configuration","source-indoor","source-weather","source-climate","source-permission","enable-control","apply-target","min-off","min-mode","fan-mode","swing-mode"])
       this.$(id).disabled = value;
   }
   async _csv(action) {
@@ -421,12 +522,27 @@ class PredictiveHVACPanel extends HTMLElement {
     if (!this._entry || this._tab !== "overview") return;
     const a = this._current();
     const band = [a.comfort_min,a.comfort_max];
+    const history = this._entry.history || [];
+    const origin=validNumber(a.observed_at) ? a.observed_at : this._entry.history_end;
+    const horizon=Number(this.$("comparison-horizon").value)||1;
+    const actual=history.filter(row=>row[0]>=origin-4*3600 && row[0]<=origin)
+      .map(row=>[(row[0]-origin)/3600,row[1]]);
+    if(validNumber(a.indoor)) {
+      if(actual.length && Math.abs(actual.at(-1)[0])<1/3600) actual.pop();
+      actual.push([0,a.indoor]);
+    }
+    const earlier=history.map(row=>[(row[0]+horizon*3600-origin)/3600,row[({1:4,2:5,4:6})[horizon]]])
+      .filter(point=>point[0]>=-4 && point[0]<=0);
     const predicted = [[0,a.indoor],[1,a.predicted_1h],[2,a.predicted_2h],[4,a.predicted_4h]];
     this._chart(this.$("prediction-chart"),{
-      series:[{points:predicted,color:"--ph-cool",dots:true}], band, minX:0,maxX:4,
-      ticks:[0,1,2,3,4], label:v=>v===0?"Now":"+"+v+"h", empty:"Prediction unavailable"
+      series:[{points:actual,color:"--ph-accent",gap:26/60},{points:earlier,color:"--ph-heat",gap:26/60,dash:[3,4]},
+              {points:predicted,color:"--ph-cool",dots:true,dash:[6,4]}],
+      band, minX:-4,maxX:4, nowLine:0,
+      ticks:[-4,-2,0,2,4], label:v=>v===0?"Now":(v>0?"+":"")+v+"h", empty:"Temperature data unavailable"
     });
-    const history = this._entry.history || [];
+    this._text("forecast-comparison",earlier.some(p=>validNumber(p[1])) ?
+      "Earlier "+horizon+"h forecasts align with their target time. Projections assume AC off; actual may include HVAC operation." :
+      "Earlier forecasts will appear as this version collects new data. Current outlook assumes AC off.");
     const outdoor = this.$("show-outdoor").checked;
     this.$("outdoor-legend").hidden = !outdoor;
     const series = [{points:history.map(row=>[row[0],row[1]]),color:"--ph-accent"}];
@@ -478,16 +594,21 @@ class PredictiveHVACPanel extends HTMLElement {
       ctx.fillText(options.label(tick),x(tick),h-bottom+9);
     });
     ctx.save();ctx.beginPath();ctx.rect(left,top,pw,ph);ctx.clip();
+    if(validNumber(options.nowLine)) {
+      ctx.save();ctx.strokeStyle=col("--ph-muted");ctx.setLineDash([4,4]);ctx.beginPath();
+      ctx.moveTo(x(options.nowLine),top);ctx.lineTo(x(options.nowLine),top+ph);ctx.stroke();ctx.restore();
+    }
     for (const series of options.series) {
       ctx.strokeStyle=col(series.color);ctx.fillStyle=col(series.color);ctx.lineWidth=2.1;ctx.lineJoin="round";ctx.lineCap="round";
+      ctx.setLineDash(series.dash||[]);
       ctx.beginPath();let prev=null;
       for (const [px,py] of series.points) {
         if (!validNumber(px)||!validNumber(py)) {prev=null;continue;}
-        if (prev===null||(options.gap&&px-prev>options.gap)) ctx.moveTo(x(px),y(py));
+        if (prev===null||((series.gap||options.gap)&&px-prev>(series.gap||options.gap))) ctx.moveTo(x(px),y(py));
         else ctx.lineTo(x(px),y(py));
         prev=px;
       }
-      ctx.stroke();
+      ctx.stroke();ctx.setLineDash([]);
       if (series.dots || series.points.filter(p=>validNumber(p[1])).length===1) {
         for (const [px,py] of series.points) if (validNumber(px)&&validNumber(py)) {
           ctx.beginPath();ctx.arc(x(px),y(py),3,0,Math.PI*2);ctx.fill();

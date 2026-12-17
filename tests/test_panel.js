@@ -82,3 +82,28 @@ test("unavailable sensor cannot present a stale preferred operating mode",()=>{
   panel._hass={states:{"sensor.mode":{state:"unavailable",attributes:{}}}};
   assert.equal(panel._current().preferred_mode,"unknown");
 });
+
+test("actual measurements and prior forecasts are plotted at their target timestamps",()=>{
+  const panel=makePanel();
+  const now=10_000;
+  panel._entry.history_end=now;
+  panel._entry.history_start=now-24*3600;
+  panel._entry.history=[[now-3600,23,30,"off",24,25,26],[now-900,24,31,"cool",25,26,27]];
+  panel._entry.current={indoor:24.3,observed_at:now,predicted_1h:25,predicted_2h:26,predicted_4h:27,comfort_min:23,comfort_max:24};
+  panel._hass={states:{}};
+  panel.$("comparison-horizon").value="1";
+  panel._tab="overview";
+  const charts=[];
+  panel._chart=(_,options)=>charts.push(options);
+  // Restore the real method from the class prototype, overridden in the mock.
+  Object.getPrototypeOf(panel)._drawCharts.call(panel);
+  assert.equal(charts.length,2);
+  assert.equal(charts[0].minX,-4);
+  assert.equal(charts[0].maxX,4);
+  assert.equal(charts[0].series[0].points[0][0],-1);
+  assert.equal(charts[0].series[0].points.at(-1)[1],24.3);
+  assert.equal(charts[0].series[1].points[0][0],0);
+  assert.equal(charts[0].series[1].points[0][1],24);
+  assert.equal(charts[0].series[1].points.length,1);
+  assert.equal(charts[0].series[2].points.at(-1)[0],4);
+});

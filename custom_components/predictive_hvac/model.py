@@ -43,6 +43,9 @@ class Sample:
     high_tomorrow: float | None = None
     low_tomorrow: float | None = None
     stable_since: float | None = None
+    predicted_1h: float | None = None
+    predicted_2h: float | None = None
+    predicted_4h: float | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)

@@ -5,6 +5,9 @@ cards:
   - type: entities
     title: Predictive HVAC settings
     entities:
+      - switch.predictive_hvac_climate_control
+      - sensor.predictive_hvac_control_status
+      - sensor.predictive_hvac_run_permission
       - number.predictive_hvac_comfort_minimum
       - number.predictive_hvac_comfort_maximum
       - number.predictive_hvac_prediction_horizon

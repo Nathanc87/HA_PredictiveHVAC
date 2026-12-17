@@ -1,6 +1,9 @@
 type: entities
 title: Predictive HVAC
 entities:
+  - switch.predictive_hvac_climate_control
+  - sensor.predictive_hvac_control_status
+  - sensor.predictive_hvac_run_permission
   - sensor.predictive_hvac_recommended_mode
   - sensor.predictive_hvac_solar_operating_mode
   - sensor.predictive_hvac_indoor_temperature

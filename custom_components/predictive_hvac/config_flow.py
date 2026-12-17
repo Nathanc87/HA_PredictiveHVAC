@@ -7,12 +7,16 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 
 from .const import DEFAULTS, DOMAIN
+from .configuration import configured_settings, source_reconfigured
+from .validation import validate_sources, validate_control
+
 
 def number(minimum, maximum, step, unit=None):
     return selector.NumberSelector(selector.NumberSelectorConfig(
         min=minimum, max=maximum, step=step, unit_of_measurement=unit,
         mode=selector.NumberSelectorMode.BOX,
     ))
+
 
 def limits_schema(values):
     return {
@@ -22,8 +26,26 @@ def limits_schema(values):
         vol.Required("prediction_margin", default=values["prediction_margin"]): number(0, 2, 0.05, "°C"),
     }
 
+
+def _entity(key, values, domain, device_class=None):
+    config = {"domain": domain}
+    if device_class:
+        config["device_class"] = device_class
+    field = vol.Required(key, default=values[key]) if values.get(key) else vol.Required(key)
+    return field, selector.EntitySelector(selector.EntitySelectorConfig(**config))
+
+
+def source_schema(values):
+    return dict([
+        _entity("indoor", values, "sensor", "temperature"),
+        _entity("weather", values, "weather"),
+        _entity("climate", values, "climate"),
+    ])
+
+
 def validate_limits(data):
     return data["comfort_max"] - data["comfort_min"] >= 0.5
+
 
 class PredictiveHVACConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 1
@@ -33,36 +55,57 @@ class PredictiveHVACConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             if not validate_limits(user_input):
                 errors["base"] = "invalid_limits"
-            elif any(self.hass.states.get(user_input[k]) is None for k in ("indoor", "weather", "climate")):
-                errors["base"] = "entity_missing"
+            elif error := validate_sources(self.hass, None, user_input):
+                errors["base"] = error[0]
             else:
-                await self.async_set_unique_id(user_input["climate"])
-                self._abort_if_unique_id_configured()
                 return self.async_create_entry(title=user_input["name"], data=user_input)
         values = {**DEFAULTS, **(user_input or {})}
-        schema = vol.Schema({
+        return self.async_show_form(step_id="user", data_schema=vol.Schema({
             vol.Required("name", default=values.get("name", "Predictive HVAC")): str,
-            vol.Required("indoor", description={"suggested_value": values.get("indoor")}):
-                selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor", device_class="temperature")),
-            vol.Required("weather", description={"suggested_value": values.get("weather")}):
-                selector.EntitySelector(selector.EntitySelectorConfig(domain="weather")),
-            vol.Required("climate", description={"suggested_value": values.get("climate")}):
-                selector.EntitySelector(selector.EntitySelectorConfig(domain="climate")),
-            **limits_schema(values),
-        })
-        return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
+            **source_schema(values), **limits_schema(values),
+        }), errors=errors)
 
     @staticmethod
     @callback
     def async_get_options_flow(config_entry):
         return PredictiveHVACOptionsFlow()
 
+
 class PredictiveHVACOptionsFlow(config_entries.OptionsFlow):
     async def async_step_init(self, user_input=None):
         errors = {}
+        current = configured_settings(self.config_entry)
         if user_input is not None:
-            if validate_limits(user_input):
-                return self.async_create_entry(title="", data=user_input)
-            errors["base"] = "invalid_limits"
-        values = {**DEFAULTS, **self.config_entry.data, **self.config_entry.options, **(user_input or {})}
-        return self.async_show_form(step_id="init", data_schema=vol.Schema(limits_schema(values)), errors=errors)
+            data = {**current, **user_input}
+            # Empty optional selector means the permission is not configured.
+            data["permission"] = user_input.get("permission") or ""
+            if source_reconfigured(current, data):
+                data["control_enabled"] = False
+                # Older climate-specific fan/swing selections may be invalid
+                # on the new device; update them in the sidebar after reload.
+                if data["climate"] != current["climate"]:
+                    data["fan_mode"] = ""
+                    data["swing_mode"] = ""
+            if not validate_limits(data):
+                errors["base"] = "invalid_limits"
+            elif error := validate_sources(self.hass, self.config_entry, data) or validate_control(self.hass, data):
+                errors["base"] = error[0]
+            else:
+                return self.async_create_entry(title="", data={
+                    **self.config_entry.options, **user_input, "permission": data["permission"],
+                    "control_enabled": data["control_enabled"], "fan_mode": data["fan_mode"],
+                    "swing_mode": data["swing_mode"],
+                })
+        values = {**current, **(user_input or {})}
+        permission_field = (vol.Optional("permission", description={"suggested_value": values["permission"]})
+                            if values.get("permission") else vol.Optional("permission"))
+        schema = {
+            **source_schema(values), **limits_schema(values),
+            permission_field: selector.EntitySelector(selector.EntitySelectorConfig(
+                domain=["binary_sensor", "input_boolean", "switch"])),
+            vol.Required("control_enabled", default=values["control_enabled"]): selector.BooleanSelector(),
+            vol.Required("apply_target", default=values["apply_target"]): selector.BooleanSelector(),
+            vol.Required("minimum_off_minutes", default=values["minimum_off_minutes"]): number(3, 60, 1, "min"),
+            vol.Required("minimum_mode_minutes", default=values["minimum_mode_minutes"]): number(5, 180, 1, "min"),
+        }
+        return self.async_show_form(step_id="init", data_schema=vol.Schema(schema), errors=errors)

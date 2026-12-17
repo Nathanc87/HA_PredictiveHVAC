@@ -4,9 +4,10 @@ A Home Assistant custom integration that predicts whether a reverse-cycle air
 conditioner should heat or cool using measured indoor/outdoor temperature,
 daily weather forecasts and a locally learned model of the building.
 
-**It never turns the HVAC on or off.** Your solar/export automation remains
-the authority for those decisions. The integration samples and learns even
-while the HVAC is off, in manual operation, or no automation uses its output.
+**Climate control is disabled by default.** If enabled, a user-selected
+external permission entity determines when the HVAC is allowed to run.
+The integration chooses the mode and optional setpoint; it does not calculate
+solar availability. Learning continues even if climate control is disabled.
 
 ## Install (HACS)
 
@@ -24,28 +25,58 @@ directory into your Home Assistant `/config/custom_components/` and restart.
 The integration uses Home Assistant's daily weather forecast action. Hourly
 forecast support is **not** required. Missing forecast extrema remain unknown.
 No additional Python packages or API keys are required. Target HA: 2025.6+;
-this integration has not yet been validated on a running HA instance.
+The initial advisory integration has been checked on a running HA instance;
+the v0.3.0 climate control and new settings require live verification.
 
-## Use with solar automations
+## Optional climate control (v0.3.0)
+
+Configure it in the Predictive HVAC sidebar under **Settings → Connected
+entities / Climate control**:
+
+1. Select your indoor temperature, weather and climate entities.
+2. Select an external **run permission** entity: a binary sensor, input boolean
+   or switch with explicit `on`/`off` states. Your existing solar-power logic
+   can calculate that permission, including threshold timing and hysteresis.
+3. Save; source or permission changes reload this integration and automatically
+   disable control. Each indoor/weather/climate combination retains its own
+   learning history.
+4. Disable any other automation that directly turns this AC on/off or changes
+   its HVAC mode, before enabling the integration's climate control. It must
+   be the sole automatic controller of the selected climate entity.
+5. Set the fan and swing modes (optional), apply comfort target (optional),
+   minimum off time (default 5 minutes), and minimum mode hold (default 30
+   minutes), then enable climate control.
+
+| Master climate control | Permission | Behaviour |
+|---|---|---|
+| Off | Any | Observation/learning only; no climate service calls. |
+| On | On | Start in the preferred heat/cool mode after the minimum off time. Maintain operation until permission turns off. Change heat/cool only after the minimum mode hold. |
+| On | Off | Turn the AC off, regardless of comfort or forecast. |
+| On | Unknown/unavailable | Pause commands; no new start or stop until permission returns. Existing AC state is not assumed or changed. |
+
+Control also pauses when the climate entity is unavailable. A missing or stale
+temperature/prediction prevents a start or mode change, but does not prevent an
+explicit permission-off stop. The HVAC must advertise heat, cool and off modes.
+Setpoints are rounded to the device's supported temperature step and clamped
+to its range. Configured fan/swing modes are sent on starts or mode changes.
+A minimum mode hold prevents rapid reversals; permission-off always wins.
+The master switch (`switch.predictive_hvac_climate_control`, default entity
+ID) allows manual operation without disabling learning. Turning the master
+off leaves the AC in its current state; if you want to turn it off first,
+set permission off while automatic control is still enabled.
 
 Two sensors intentionally have different meanings:
 
 | Entity (default name) | States | Purpose |
 |---|---|---|
 | `sensor.predictive_hvac_recommended_mode` | heat, cool, idle, unknown | Is heating/cooling needed now or within the prediction horizon? |
-| `sensor.predictive_hvac_solar_operating_mode` | heat, cool, unknown | Direction to select when a separate solar automation permits the AC to start, including when comfort is currently satisfied. |
+| `sensor.predictive_hvac_solar_operating_mode` | heat, cool, unknown | Direction to select when external permission allows the AC to start, including when comfort is currently satisfied. |
 | `sensor.predictive_hvac_comfort_target` | Temperature | Midpoint of the adjustable comfort band, in HA's display temperature unit. |
 
-Keep your existing start/stop thresholds and delays. Reference the operating
-mode sensor in the solar-start action, and guard against unavailable/unknown
-data before sending the mode. Never interpret `idle` as a solar stop request.
-See [complete example automation](examples/solar-automation.yaml), with generic
-entity IDs to replace. The example chooses a mode at solar start and leaves it
-alone until the next solar cycle; it does not reverse modes while running.
-There is no automatic switching by the integration, avoiding conflicts and
-rapid mode changes. Set fan/swing using your existing actions if desired.
-If the HVAC only accepts whole-degree setpoints, round the comfort target or
-use a fixed supported setpoint in your automation.
+If you prefer your original automation to retain direct AC control, leave the
+master switch off and continue using the sensors in that automation. See the
+[example automation](examples/solar-automation.yaml). Do not interpret
+`idle` as a power-off command in either configuration.
 
 ## Sidebar panel
 
@@ -60,17 +91,23 @@ local CSV import/export controls.
   measured indoor/outdoor history (24 hours, 3 days or 7 days). The history graph
   uses the integration's own retained measurements, including imported data.
   Missing values and gaps are left blank; the shaded area is the *current*
-  comfort band, not a record of historical comfort settings.
+  comfort band, not a record of historical comfort settings. The prediction
+  graph shows actual measurements from the last four hours, previously issued
+  1/2/4-hour forecasts aligned to their target times (select the comparison
+  horizon), and the current four-hour outlook. Past forecasts are accumulated
+  only from v0.3.0 onward; legacy logs contain measured temperatures but no
+  reconstructed forecasts. All projections assume AC off; actual readings
+  may include HVAC operation.
 - **Learning**: sample counts, comparable passive intervals, actual-action
   learning counts, date range, CSV import/export and status.
 - **Settings**: adjust and save the full comfort band, forecast horizon and
-  margin together, and see the connected source entities. Source mappings
-  remain fixed to the configured integration to avoid mixing learning data.
+  margin together; choose source entities, external permission, master
+  control, minimum off/mode times, setpoint, fan and swing options.
 - With multiple configured HVAC entries, choose the system in the sidebar
   panel's header.
 
-The page does not operate the air conditioner. Your existing solar automation
-remains responsible for power control. If the sidebar entry does not appear
+The page allows optional climate control through the selected external
+permission entity. If the sidebar entry does not appear
 after restarting, ensure you are signed in as an administrator and refresh
 the frontend.
 
@@ -108,8 +145,10 @@ converted by HA according to its unit settings.
   last-good forecast is usable for at most two hours. Forecast rows are matched
   by local calendar date, not their position. Unknown lows are not replaced
   by zero or tomorrow's minimum.
-- Store up to 120 days / 12,000 samples per configured HVAC entity in private
-  Home Assistant storage. Learning and model persistence are independent of
+- Store up to 120 days / 12,000 samples per source combination in private
+  Home Assistant storage. Version 0.3.0 preserves separately learned histories
+  for different indoor/weather/climate mappings; switching back restores
+  the matching history. Existing v0.2.x history migrates to the original mapping. Learning and model persistence are independent of
   solar automations.
 - Learn passive temperature change from successive 10–25 minute readings when
   the AC is off. Reject temperature jumps above 4 °C/h, missing values, large
@@ -165,6 +204,10 @@ the old YAML logging in place until you have confirmed import and new sampling.
 
 ## Releases
 
+Version 0.3.0 adds permission-gated climate control (off by default), editable
+source mapping, separated learning profiles, a master switch and actual-versus-
+predicted indoor temperature history. It does not change the prediction model.
+
 Version 0.2.1 refreshes on selected source changes and after HA startup, so a
 late-restoring temperature sensor does not leave the recommendation unknown.
 
@@ -172,9 +215,8 @@ Version 0.2.0 adds an automatically registered sidebar panel, local history grap
 atomic settings editor and learning controls.
 
 Version 0.1.0 was the initial test release: configuration, daily weather, passive
-learning, local history, dashboard, and mode recommendation. It does not yet
-validate forecasts against future measurements or learn explicit compressor
-performance when action data is missing. The solar thresholds and manual/auto
+learning, local history, dashboard, and mode recommendation. It did not retain issued forecasts for later comparison or learn explicit
+compressor performance when action data is missing. The solar thresholds and manual/auto
 permission remain external by design. Use observe-only first; check the
 recommendations before changing your existing automation.
 
