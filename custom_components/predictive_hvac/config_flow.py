@@ -7,7 +7,7 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 
 from .const import DEFAULTS, DOMAIN
-from .configuration import configured_settings, source_reconfigured
+from .configuration import configured_settings, source_reconfigured, normalize_sources
 from .validation import validate_sources, validate_control
 
 
@@ -36,11 +36,23 @@ def _entity(key, values, domain, device_class=None):
 
 
 def source_schema(values):
-    return dict([
-        _entity("indoor", values, "sensor", "temperature"),
-        _entity("weather", values, "weather"),
-        _entity("climate", values, "climate"),
-    ])
+    sources = normalize_sources(values)
+    weather_field = (vol.Required("weather_entities", default=sources["weather_entities"])
+                     if sources["weather_entities"] else vol.Required("weather_entities"))
+    outdoor_field = (vol.Optional("outdoor_sensor", description={"suggested_value": sources["outdoor_sensor"]})
+                     if sources["outdoor_sensor"] else vol.Optional("outdoor_sensor"))
+    return {
+        **dict([_entity("indoor", values, "sensor", "temperature"),
+                _entity("climate", values, "climate")]),
+        weather_field: selector.EntitySelector(selector.EntitySelectorConfig(domain="weather", multiple=True)),
+        vol.Required("weather_strategy", default=sources["weather_strategy"]):
+            selector.SelectSelector(selector.SelectSelectorConfig(options=[
+                {"value": "average", "label": "Average available sources"},
+                {"value": "priority", "label": "Priority order / fallback"},
+            ], mode=selector.SelectSelectorMode.DROPDOWN)),
+        outdoor_field: selector.EntitySelector(selector.EntitySelectorConfig(
+            domain="sensor", device_class="temperature")),
+    }
 
 
 def validate_limits(data):
@@ -79,6 +91,7 @@ class PredictiveHVACOptionsFlow(config_entries.OptionsFlow):
             data = {**current, **user_input}
             # Empty optional selector means the permission is not configured.
             data["permission"] = user_input.get("permission") or ""
+            data["outdoor_sensor"] = user_input.get("outdoor_sensor") or ""
             if source_reconfigured(current, data):
                 data["control_enabled"] = False
                 # Older climate-specific fan/swing selections may be invalid
@@ -93,10 +106,13 @@ class PredictiveHVACOptionsFlow(config_entries.OptionsFlow):
             else:
                 return self.async_create_entry(title="", data={
                     **self.config_entry.options, **user_input, "permission": data["permission"],
+                    "outdoor_sensor": data["outdoor_sensor"],
                     "control_enabled": data["control_enabled"], "fan_mode": data["fan_mode"],
                     "swing_mode": data["swing_mode"],
                 })
         values = {**current, **(user_input or {})}
+        if user_input is not None:
+            values["outdoor_sensor"] = user_input.get("outdoor_sensor") or ""
         permission_field = (vol.Optional("permission", description={"suggested_value": values["permission"]})
                             if values.get("permission") else vol.Optional("permission"))
         schema = {

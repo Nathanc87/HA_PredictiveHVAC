@@ -13,7 +13,7 @@ function makePanel() {
     HTMLElement:class {attachShadow() {}},
     customElements:{get:()=>undefined,define:(_,ctor)=>{Panel=ctor;}},
     console, setInterval,clearInterval,requestAnimationFrame:f=>f(),
-    document:{createElement:()=>({})},
+    document:{createElement:()=>({children:[],events:{},append(...nodes){this.children.push(...nodes);},setAttribute(){},addEventListener(name,fn){this.events[name]=fn;}})},
   };
   vm.createContext(sandbox);
   vm.runInContext(source,sandbox);
@@ -22,7 +22,7 @@ function makePanel() {
   panel.shadowRoot = {
     getElementById:id=>{
       if(!elements.has(id)) elements.set(id,{value:"",textContent:"",hidden:false,style:{},dataset:{},
-        classList:{toggle(){}},setAttribute(){},replaceChildren(){},disabled:false});
+        classList:{toggle(){}},setAttribute(){},replaceChildren(...nodes){this.children=nodes;},disabled:false});
       return elements.get(id);
     }
   };
@@ -115,6 +115,7 @@ test("adaptive settings use configurable thresholds and correction limits",async
   panel._fillConfiguration=()=>{};
   for(const [id,value] of Object.entries({"source-indoor":"sensor.room","source-weather":"weather.home","source-climate":"climate.ac","source-permission":"binary_sensor.allow","min-off":"5","min-mode":"30","fan-low-delta":".4","fan-medium-delta":"1","fan-high-delta":"2","setpoint-gain":".75","setpoint-trim":"4","adaptive-interval":"3"}))
     panel.$(id).value=value;
+  panel._weatherIds=["weather.home"];
   for(const id of ["enable-control","apply-target","adaptive-fan","adaptive-setpoint"]) panel.$(id).checked=true;
   await panel._saveConfiguration();
   assert.equal(requests.length,1);
@@ -127,4 +128,34 @@ test("adaptive settings use configurable thresholds and correction limits",async
   await panel._saveConfiguration();
   assert.equal(requests.length,1);
   assert.match(panel.$("configuration-status").textContent,/increase by at least/);
+});
+
+test("multiple weather selections persist in priority order with outdoor sensor",async()=>{
+  const panel=makePanel(), requests=[];
+  panel._hass={states:{"weather.one":{attributes:{friendly_name:"One"}},"weather.two":{attributes:{friendly_name:"Two"}},"weather.three":{attributes:{friendly_name:"Three"}},"sensor.outdoor":{attributes:{device_class:"temperature",friendly_name:"Garden"}}},callWS:async msg=>{requests.push(msg);return {configuration:msg,reloading:false};}};
+  panel._load=async()=>{};
+  panel._entry.configuration={indoor:"sensor.room",climate:"climate.ac",permission:"",weather_entities:["weather.one","weather.two"],weather_strategy:"priority",outdoor_sensor:"sensor.outdoor",minimum_off_minutes:5,minimum_mode_minutes:30};
+  panel._fillConfiguration();
+  assert.deepEqual(Array.from(panel._weatherIds),["weather.one","weather.two"]);
+  assert.equal(panel.$("source-outdoor").value,"sensor.outdoor");
+  assert.equal(panel.$("weather-strategy").value,"priority");
+  const row=panel.$("selected-weather").children[1];
+  row.children[1].events.click();
+  assert.deepEqual(Array.from(panel._weatherIds),["weather.two","weather.one"]);
+  await panel._saveConfiguration();
+  assert.equal(requests.length,1);
+  assert.deepEqual(Array.from(requests[0].weather_entities),["weather.two","weather.one"]);
+  assert.equal(requests[0].outdoor_sensor,"sensor.outdoor");
+  assert.equal(requests[0].weather_strategy,"priority");
+});
+test("weather selections cannot be empty or duplicate indoor/outdoor sensor",async()=>{
+  const panel=makePanel();
+  panel._hass={callWS:()=>{throw Error("must not send");}};
+  panel._weatherIds=[];
+  await panel._saveConfiguration();
+  assert.match(panel.$("configuration-status").textContent,/weather sources/);
+  panel._weatherIds=["weather.one"];
+  panel.$("source-indoor").value="sensor.room";panel.$("source-outdoor").value="sensor.room";
+  await panel._saveConfiguration();
+  assert.match(panel.$("configuration-status").textContent,/must be different/);
 });

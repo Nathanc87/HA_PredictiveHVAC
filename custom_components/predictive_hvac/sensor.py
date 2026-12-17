@@ -32,6 +32,7 @@ OTHERS = {
     "temperature_change_minutes": ("Temperature change interval", "min", "mdi:timer-outline"),
     "forecast_status": ("Forecast status", None, "mdi:weather-partly-cloudy"),
     "forecast_age_minutes": ("Forecast age", "min", "mdi:timer-outline"),
+    "outdoor_source": ("Outdoor temperature source", None, "mdi:weather-partly-cloudy"),
     "ac_mode": ("Actual HVAC mode", None, "mdi:air-conditioner"),
     "ac_action": ("Actual HVAC action", None, "mdi:air-conditioner"),
     "control_status": ("Control status", None, "mdi:thermostat-auto"),
@@ -70,6 +71,11 @@ class HVACSensor(HVACEntity, SensorEntity):
         if self.key in ("control_status", "permission_state", "actual_ac_temperature", "actual_ac_setpoint",
                         "desired_ac_setpoint", "actual_fan_mode", "desired_fan_mode", "ac_temperature_offset") and self.coordinator.controller:
             return self.coordinator.controller.snapshot().get(self.key)
+        if self.key == "outdoor_source":
+            sources = self.coordinator.data.get("outdoor_sources") or []
+            if len(sources) == 1:
+                return sources[0]
+            return f"Average of {len(sources)} weather sources" if sources else None
         return self.coordinator.data.get(self.key)
 
     @property
@@ -83,7 +89,13 @@ class HVACSensor(HVACEntity, SensorEntity):
                     "passive_rate", "heat_rate", "cool_rate", "learning_samples", "passive_samples",
                     "heating_samples", "cooling_samples", "similar_samples", "temperature_change",
                     "temperature_change_minutes", "forecast_status", "forecast_age_minutes",
+                    "weather_strategy", "weather_sources", "forecast_contributors", "outdoor_sources",
                     "ac_mode", "ac_action", "file_status", "last_sample", "observed_at")
             return ({key: data.get(key) for key in keys} | {"temperature_unit": "°C"}
                     | (self.coordinator.controller.snapshot() if self.coordinator.controller else {}))
+        if self.key == "outdoor_source":
+            return {"sources": data.get("outdoor_sources", [])}
+        if self.key == "forecast_status":
+            return {"strategy": data.get("weather_strategy"), "sources": data.get("weather_sources", []),
+                    "contributors": data.get("forecast_contributors", {})}
         return None

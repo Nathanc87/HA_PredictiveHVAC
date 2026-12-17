@@ -15,7 +15,7 @@ solar availability. Learning continues even if climate control is disabled.
 2. Add `https://github.com/Nathanc87/HA_PredictiveHVAC` as an **Integration**.
 3. Download Predictive HVAC from the default branch and restart Home Assistant.
 4. Settings → Devices & services → Add integration → **Predictive HVAC**.
-5. Select the indoor temperature sensor, weather entity and HVAC climate entity.
+5. Select the indoor temperature sensor, one or more weather forecast entities, optional outdoor temperature sensor, and HVAC climate entity.
    Select comfort minimum/maximum (defaults 23–24 °C), forecast horizon (default
    4 hours) and forecast margin (default 0.25 °C).
 
@@ -26,19 +26,52 @@ The integration uses Home Assistant's daily weather forecast action. Hourly
 forecast support is **not** required. Missing forecast extrema remain unknown.
 No additional Python packages or API keys are required. Target HA: 2025.6+;
 The initial advisory integration has been checked on a running HA instance;
-the v0.4.0 adaptive controls require live verification.
+the v0.5.0 multi-weather and adaptive controls require live verification.
+
+## Multiple weather sources and outdoor measurement (v0.5.0)
+
+Under **Settings → Connected entities**, add one to ten weather entities, select
+a combination strategy, and optionally select a local outdoor temperature sensor.
+Move weather entities up/down to set the preferred order.
+
+- **Average available sources** (default): average valid daily forecast extrema
+  individually after converting them to Celsius. A missing low does not
+  contribute zero or prevent the other sources from supplying it.
+- **Priority order / fallback:** use the first provider with a valid value
+  for each forecast field. When a provider fails, a fresh forecast from another
+  provider is preferred over the failed provider's cache. A still-valid cached
+  field is used only if no fresh value is available.
+- Forecasts are requested independently every 30 minutes with a 15-second
+  timeout per source; failed providers cannot block successful ones indefinitely.
+  Per-source caches expire after two hours and are matched by local calendar date.
+- The configured outdoor sensor is the primary **current temperature**
+  measurement. When missing, invalid or unavailable, current weather temperatures
+  use the same average/priority strategy. Forecasts always come from the weather
+  providers, not the temperature sensor.
+- The overview lists the selected weather providers, their status and today's
+  high/low, and the active outdoor temperature source. The forecast status sensor
+  exposes provider/field diagnostics; the outdoor source sensor identifies which
+  measurements were used. All provider temperature readings are converted to °C
+  before combination.
+
+Upgrading from a single weather entity preserves the configuration and its
+existing learning profile. Selecting a different provider combination or outdoor
+measurement starts a separate learning profile (previous logs are retained, and
+restored when returning to the original mapping). As before, changes to source
+connections disarm climate control and require re-enabling it after checking
+the dashboard. Power permission and predictive mode logic are unchanged.
 
 ## Optional climate control
 
 Configure it in the Predictive HVAC sidebar under **Settings → Connected
 entities / Climate control**:
 
-1. Select your indoor temperature, weather and climate entities.
+1. Select your indoor temperature, weather forecast sources, optional outdoor temperature sensor and climate entity.
 2. Select an external **run permission** entity: a binary sensor, input boolean
    or switch with explicit `on`/`off` states. Your existing solar-power logic
    can calculate that permission, including threshold timing and hysteresis.
 3. Save; source or permission changes reload this integration and automatically
-   disable control. Each indoor/weather/climate combination retains its own
+   disable control. Each indoor/weather/outdoor/climate measurement combination retains its own
    learning history.
 4. Disable any other automation that directly turns this AC on/off or changes
    its HVAC mode, before enabling the integration's climate control. It must
@@ -192,7 +225,7 @@ converted by HA according to its unit settings.
   by zero or tomorrow's minimum.
 - Store up to 120 days / 12,000 samples per source combination in private
   Home Assistant storage. Version 0.3.0 preserves separately learned histories
-  for different indoor/weather/climate mappings; switching back restores
+  for different indoor/weather/outdoor/climate mappings; switching back restores
   the matching history. Existing v0.2.x history migrates to the original mapping. Learning and model persistence are independent of
   solar automations.
 - Learn passive temperature change from successive 10–25 minute readings when
@@ -248,6 +281,11 @@ storage is distinct from any previous notify-based logging automation. Keep
 the old YAML logging in place until you have confirmed import and new sampling.
 
 ## Releases
+
+Version 0.5.0 adds configurable multi-provider daily weather forecasts with
+average or priority fallback, an optional outdoor temperature sensor, independent
+forecast caches and source diagnostics. Legacy single-source settings and history
+are preserved upon upgrade.
 
 Version 0.4.0 adds optional adaptive fan speed, bounded temperature-offset
 compensation and proportional setpoint adjustments, with diagnostics and sidebar

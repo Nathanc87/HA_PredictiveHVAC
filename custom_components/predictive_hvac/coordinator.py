@@ -16,7 +16,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import (DEFAULTS, DOMAIN, FORECAST_MAX_AGE, FORECAST_SECONDS, INTERVAL,
                     SAMPLE_SECONDS)
-from .forecast import KEYS, daily_forecast
+from .forecast import KEYS, daily_forecast, combine_forecasts, outdoor_temperature
 from .configuration import bound_sources, configured_settings, profile_key
 from .history import export_csv, import_csv, merge_samples
 from .model import Sample, celsius, predict
@@ -38,10 +38,8 @@ class HVACCoordinator(DataUpdateCoordinator):
         self.controller = None
         self.reload_pending = False
         self.lock = asyncio.Lock()
-        self.forecast_items = []
-        self.forecast_at = None
-        self.last_attempt = None
-        self.forecast_failed = False
+        # Separate cache/timeout/failure state for each configured provider.
+        self.forecast_cache = {}
         self.file_status = "No import/export performed"
 
     @property
@@ -69,56 +67,69 @@ class HVACCoordinator(DataUpdateCoordinator):
             key: [s.to_dict() for s in rows] for key, rows in self.profiles.items() if rows
         }})
 
-    async def _async_forecast(self, weather, now):
+    async def _async_provider_forecast(self, entity_id, now):
         ts = now.timestamp()
-        if self.last_attempt is None or ts - self.last_attempt >= FORECAST_SECONDS:
-            self.last_attempt = ts
+        cache = self.forecast_cache.setdefault(entity_id, {
+            "items": [], "at": None, "attempt": None, "failed": False, "unit": None,
+        })
+        weather = self.hass.states.get(entity_id)
+        available = weather is not None and weather.state not in ("unknown", "unavailable")
+        unit = (weather.attributes.get("temperature_unit") if weather else None) or self.hass.config.units.temperature_unit
+        if not available:
+            # On recovery immediately attempt a fresh forecast.
+            cache["failed"] = True
+            cache["attempt"] = None
+        elif cache["attempt"] is None or ts - cache["attempt"] >= FORECAST_SECONDS:
+            cache["attempt"] = ts
             try:
                 async with asyncio.timeout(15):
                     reply = await self.hass.services.async_call(
                         "weather", "get_forecasts",
-                        {"entity_id": self.sources["weather"], "type": "daily"},
+                        {"entity_id": entity_id, "type": "daily"},
                         blocking=True, return_response=True,
                     )
-                items = reply.get(self.sources["weather"], {}).get("forecast", [])
+                items = reply.get(entity_id, {}).get("forecast", [])
                 if not isinstance(items, list) or not items:
                     raise HomeAssistantError("No daily forecast returned")
-                self.forecast_items = items
-                self.forecast_at = ts
-                self.forecast_failed = False
+                cache.update(items=items, at=ts, failed=False, unit=unit)
             except (TimeoutError, HomeAssistantError, ValueError, TypeError, AttributeError) as err:
-                self.forecast_failed = True
-                _LOGGER.debug("Daily forecast unavailable: %s", err)
-        age = None if self.forecast_at is None else ts - self.forecast_at
-        unit = weather.attributes.get("temperature_unit") if weather else None
-        unit = unit or self.hass.config.units.temperature_unit
-        if age is None or age > FORECAST_MAX_AGE:
-            return dict.fromkeys(KEYS), "unavailable", None if age is None else round(age / 60)
-        values = daily_forecast(self.forecast_items, now, self.zone, unit)
-        status = "cached" if self.forecast_failed else "daily"
-        if not any(value is not None for value in values.values()):
-            status = "unavailable"
-        return values, status, round(age / 60)
+                cache["failed"] = True
+                _LOGGER.debug("Daily forecast unavailable for %s: %s", entity_id, err)
+        age = None if cache["at"] is None else max(0, ts - cache["at"])
+        values = dict.fromkeys(KEYS)
+        if age is not None and age <= FORECAST_MAX_AGE:
+            values = daily_forecast(cache["items"], now, self.zone, cache["unit"])
+        status = "unavailable"
+        if any(value is not None for value in values.values()):
+            status = "cached" if cache["failed"] else "daily"
+        return {"entity_id": entity_id, "values": values, "status": status,
+                "age_minutes": None if age is None else round(age / 60)}
+
+    async def _async_forecast(self, now):
+        providers = await asyncio.gather(*(
+            self._async_provider_forecast(entity_id, now)
+            for entity_id in self.sources["weather_entities"]
+        ))
+        forecast, status, age, contributors = combine_forecasts(providers, self.sources["weather_strategy"])
+        return forecast, status, age, contributors, providers
 
     async def _async_update_data(self):
         if self.reload_pending and self.data is not None:
             return self.data
         now = dt_util.now().astimezone(self.zone)
         settings = self.settings
-        weather = self.hass.states.get(settings["weather"])
-        forecast, forecast_status, age = await self._async_forecast(weather, now)
+        forecast, forecast_status, age, contributors, providers = await self._async_forecast(now)
         # A service call can take several seconds. Read the actual source
         # states afterward so a newly available temperature is not missed.
         now = dt_util.now().astimezone(self.zone)
         ts = now.timestamp()
         inside = self.hass.states.get(settings["indoor"])
-        weather = self.hass.states.get(settings["weather"])
         climate = self.hass.states.get(settings["climate"])
         indoor = celsius(inside.state, inside.attributes.get("unit_of_measurement")) if inside else None
-        outdoor = None
-        if weather and weather.state not in ("unknown", "unavailable"):
-            outdoor = celsius(weather.attributes.get("temperature"),
-                              weather.attributes.get("temperature_unit") or self.hass.config.units.temperature_unit)
+        outdoor, outdoor_sources = outdoor_temperature(
+            self.hass.states, settings["outdoor_sensor"], settings["weather_entities"],
+            settings["weather_strategy"], self.hass.config.units.temperature_unit,
+        )
         mode = climate.state if climate else "unknown"
         action = climate.attributes.get("hvac_action") if climate else None
         stable_since = climate.last_changed.timestamp() if climate else None
@@ -144,6 +155,8 @@ class HVACCoordinator(DataUpdateCoordinator):
             "control_status": "Control not initialized",
         }
         result.update(control, observed_at=ts, forecast_status=forecast_status, forecast_age_minutes=age,
+                      weather_strategy=settings["weather_strategy"], weather_sources=providers,
+                      forecast_contributors=contributors, outdoor_sources=outdoor_sources,
                       **forecast, ac_mode=mode, ac_action=action, file_status=self.file_status,
                       last_sample=None if not self.samples else datetime.fromtimestamp(self.samples[-1].ts, self.zone).isoformat())
         return result

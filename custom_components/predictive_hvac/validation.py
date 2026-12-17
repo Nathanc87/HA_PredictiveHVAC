@@ -1,17 +1,31 @@
 """Server-side validation for both panel configuration and HA options flows."""
 from homeassistant.helpers import entity_registry as er
 
-from .configuration import SOURCE_KEYS, configured_settings
+from .configuration import MAX_WEATHER_SOURCES, configured_settings, normalize_sources
 from .adaptive import valid_adaptive_options
 from .const import DOMAIN
 
 
 def validate_sources(hass, entry, values):
-    for key, domain in (("indoor", "sensor"), ("weather", "weather"), ("climate", "climate")):
-        entity_id = values.get(key, "")
+    sources = normalize_sources(values)
+    weather = sources["weather_entities"]
+    if not 1 <= len(weather) <= MAX_WEATHER_SOURCES or sources["weather_strategy"] not in ("average", "priority"):
+        return "invalid_weather", f"Select 1–{MAX_WEATHER_SOURCES} weather entities and a valid combination strategy"
+    if sources["outdoor_sensor"] and sources["outdoor_sensor"] == sources["indoor"]:
+        return "duplicate_temperature", "Indoor and outdoor measurement sensors must be different"
+    entities = [(sources["indoor"], "sensor"), (sources["climate"], "climate")]
+    entities.extend((entity_id, "weather") for entity_id in weather)
+    if sources["outdoor_sensor"]:
+        entities.append((sources["outdoor_sensor"], "sensor"))
+    for entity_id, domain in entities:
         state = hass.states.get(entity_id)
         if not entity_id.startswith(domain + ".") or state is None:
-            return "entity_missing", f"Select an existing {key} entity"
+            return "entity_missing", f"Select an existing {domain} entity"
+        if entity_id == sources["outdoor_sensor"] and not (
+            state.attributes.get("device_class") == "temperature"
+            or state.attributes.get("unit_of_measurement") in ("°C", "°F", "K", "C", "F", "°K")
+        ):
+            return "invalid_outdoor", "Select a temperature sensor for outdoor measurement"
         registered = er.async_get(hass).async_get(entity_id)
         if registered and registered.platform == DOMAIN:
             return "recursive_source", "Select an original temperature sensor, not a Predictive HVAC sensor"

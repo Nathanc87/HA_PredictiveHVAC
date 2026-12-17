@@ -3,16 +3,18 @@
     "step": {
       "user": {
         "title": "Predictive HVAC",
-        "description": "Select indoor temperature, weather and climate entities. Control is disabled by default.",
+        "description": "Select your indoor sensor, one or more weather providers, optional outdoor sensor and climate entity. Control is disabled by default.",
         "data": {
           "name": "Name",
           "indoor": "Indoor temperature sensor",
-          "weather": "Weather entity",
           "climate": "Air conditioner / heater",
           "comfort_min": "Comfort minimum (\u00b0C)",
           "comfort_max": "Comfort maximum (\u00b0C)",
           "horizon": "Prediction horizon (hours)",
-          "prediction_margin": "Forecast comfort margin (\u00b0C)"
+          "prediction_margin": "Forecast comfort margin (\u00b0C)",
+          "weather_entities": "Weather forecast entities",
+          "weather_strategy": "Weather source combination",
+          "outdoor_sensor": "Outdoor temperature sensor (optional)"
         }
       }
     },
@@ -23,7 +25,10 @@
       "duplicate_climate": "This climate is already configured.",
       "invalid_permission": "Select an external permission entity before enabling control.",
       "unsupported_climate": "Climate must support heat, cool and off.",
-      "unsupported_option": "Selected fan or swing mode is not available."
+      "unsupported_option": "Selected fan or swing mode is not available.",
+      "invalid_weather": "Select between 1 and 10 weather sources and a valid combination strategy.",
+      "duplicate_temperature": "Indoor and outdoor temperature sensors must be different.",
+      "invalid_outdoor": "Select a temperature sensor for outdoor measurement."
     },
     "abort": {
       "already_configured": "This HVAC entity is already configured."
@@ -39,7 +44,6 @@
           "horizon": "Prediction horizon (hours)",
           "prediction_margin": "Forecast comfort margin (\u00b0C)",
           "indoor": "Indoor temperature sensor",
-          "weather": "Weather entity",
           "climate": "Climate entity",
           "permission": "External run permission",
           "control_enabled": "Enable climate control",
@@ -53,7 +57,10 @@
           "adaptive_setpoint": "Adaptive AC setpoint compensation",
           "setpoint_gain": "Temperature feedback gain",
           "setpoint_max_trim": "Maximum setpoint deviation from comfort target (\u00b0C)",
-          "adaptive_interval_minutes": "Minimum adjustment interval (minutes)"
+          "adaptive_interval_minutes": "Minimum adjustment interval (minutes)",
+          "weather_entities": "Weather forecast entities",
+          "weather_strategy": "Weather source combination",
+          "outdoor_sensor": "Outdoor temperature sensor (optional)"
         },
         "description": "Control is disabled when source or permission entities change. Re-enable it after checking the connections. OFF permission stops the AC; ON permits the predictive mode."
       }
@@ -66,7 +73,10 @@
       "invalid_permission": "Select an external permission entity before enabling control.",
       "unsupported_climate": "Climate must support heat, cool and off.",
       "unsupported_option": "Selected fan or swing mode is not available.",
-      "invalid_adaptive": "Fan thresholds must increase by at least 0.2 \u00b0C. Check the adaptation limits."
+      "invalid_adaptive": "Fan thresholds must increase by at least 0.2 \u00b0C. Check the adaptation limits.",
+      "invalid_weather": "Select between 1 and 10 weather sources and a valid combination strategy.",
+      "duplicate_temperature": "Indoor and outdoor temperature sensors must be different.",
+      "invalid_outdoor": "Select a temperature sensor for outdoor measurement."
     }
   }
 }

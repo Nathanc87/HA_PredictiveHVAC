@@ -5,7 +5,7 @@ def source_signature(key, state):
     if state is None:
         return None
     attributes = state.attributes
-    if key == "indoor":
+    if key in ("indoor", "outdoor_sensor"):
         return state.state, attributes.get("unit_of_measurement")
     if key == "weather":
         return state.state, attributes.get("temperature"), attributes.get("temperature_unit")

@@ -11,7 +11,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, DEFAULTS, PANEL_URL, VERSION
-from .configuration import CONTROL_DEFAULTS, SOURCE_KEYS, configured_settings, source_reconfigured
+from .configuration import CONTROL_DEFAULTS, SOURCE_KEYS, configured_settings, source_reconfigured, normalize_sources
 from .validation import validate_sources, validate_control
 
 
@@ -138,7 +138,10 @@ async def ws_settings(hass, connection, msg):
     vol.Required("type"): f"{DOMAIN}/panel_configuration",
     vol.Required("entry_id"): str,
     vol.Required("indoor"): str,
-    vol.Required("weather"): str,
+    vol.Optional("weather"): str,  # v0.4 cached clients
+    vol.Optional("weather_entities"): [str],
+    vol.Optional("weather_strategy"): vol.In(("average", "priority")),
+    vol.Optional("outdoor_sensor"): str,
     vol.Required("climate"): str,
     vol.Required("permission"): str,
     vol.Required("control_enabled"): bool,
@@ -165,6 +168,12 @@ async def ws_configuration(hass, connection, msg):
         return
     current = configured_settings(entry)
     values = {key: msg.get(key, current[key]) for key in (*SOURCE_KEYS, *CONTROL_DEFAULTS)}
+    if "weather_entities" not in msg and "weather" in msg:
+        if len(current["weather_entities"]) > 1:
+            connection.send_error(msg["id"], "invalid_weather", "Refresh the sidebar before editing multiple weather sources")
+            return
+        values["weather_entities"] = [msg["weather"]]
+    values.update(normalize_sources(values))
     changed = source_reconfigured(current, values)
     if changed:
         values["control_enabled"] = False

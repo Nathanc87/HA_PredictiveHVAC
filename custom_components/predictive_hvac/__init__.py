@@ -11,7 +11,7 @@ from homeassistant.helpers.start import async_at_started
 from .const import CARD_URL, PANEL_URL, PLATFORMS
 from .coordinator import HVACCoordinator
 from .controller import ClimateController
-from .configuration import bound_sources, configured_settings
+from .configuration import bound_sources, configured_settings, source_entities
 from .panel import async_register_sidebar, register_commands
 from .sources import source_changed
 
@@ -35,7 +35,7 @@ async def async_setup_entry(hass, entry):
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_options_changed))
 
-    source_keys = {entity_id: key for key, entity_id in coordinator.sources.items() if entity_id}
+    source_keys = source_entities(coordinator.sources)
 
     async def _async_source_changed(event):
         key = source_keys.get(event.data["entity_id"])
