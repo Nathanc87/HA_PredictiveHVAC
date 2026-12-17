@@ -12,6 +12,7 @@ SOURCE_KEYS = ("indoor", "weather_entities", "weather_strategy", "outdoor_sensor
 CONTROL_DEFAULTS = {
     "permission": "",
     "control_enabled": False,
+    "solar_bypass": False,
     "minimum_off_minutes": 5,
     "minimum_mode_minutes": 30,
     "apply_target": True,

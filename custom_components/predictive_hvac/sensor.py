@@ -37,6 +37,7 @@ OTHERS = {
     "ac_action": ("Actual HVAC action", None, "mdi:air-conditioner"),
     "control_status": ("Control status", None, "mdi:thermostat-auto"),
     "permission_state": ("Run permission", None, "mdi:shield-check-outline"),
+    "effective_permission": ("Effective run permission", None, "mdi:shield-check"),
     "actual_fan_mode": ("Actual fan mode", None, "mdi:fan"),
     "desired_fan_mode": ("Desired fan mode", None, "mdi:fan-auto"),
     "ac_temperature_offset": ("AC sensor temperature offset", "°C", "mdi:thermometer-lines"),
@@ -69,7 +70,8 @@ class HVACSensor(HVACEntity, SensorEntity):
     @property
     def native_value(self):
         if self.key in ("control_status", "permission_state", "actual_ac_temperature", "actual_ac_setpoint",
-                        "desired_ac_setpoint", "actual_fan_mode", "desired_fan_mode", "ac_temperature_offset") and self.coordinator.controller:
+                        "desired_ac_setpoint", "actual_fan_mode", "desired_fan_mode", "ac_temperature_offset",
+                        "effective_permission") and self.coordinator.controller:
             return self.coordinator.controller.snapshot().get(self.key)
         if self.key == "outdoor_source":
             sources = self.coordinator.data.get("outdoor_sources") or []

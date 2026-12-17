@@ -17,5 +17,5 @@ DEFAULTS = {
     "prediction_margin": 0.25,
 }
 CARD_URL = "/predictive_hvac/predictive-hvac-card.js"
-VERSION = "0.7.1"
+VERSION = "0.7.2"
 PANEL_URL = "/predictive_hvac/predictive-hvac-panel.js"

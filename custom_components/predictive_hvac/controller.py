@@ -57,6 +57,9 @@ class ClimateController:
         state = self.hass.states.get(settings["permission"])
         return state.state if state else "unknown"
 
+    def _effective_permission(self, settings):
+        return "on" if settings["solar_bypass"] else self._permission(settings)
+
     def _bound(self, settings):
         return self.active and bound_sources(settings) == self.coordinator.sources
 
@@ -67,6 +70,8 @@ class ClimateController:
         return {
             "control_enabled": settings["control_enabled"],
             "permission_state": self._permission(settings),
+            "effective_permission": self._effective_permission(settings),
+            "solar_bypass": settings["solar_bypass"],
             "control_status": self.status,
             "adaptive_fan": settings["adaptive_fan"],
             "adaptive_setpoint": settings["adaptive_setpoint"],
@@ -85,7 +90,7 @@ class ClimateController:
     def _can_run(self, climate_id):
         settings = self.settings
         return (self._bound(settings) and settings["control_enabled"]
-                and settings["climate"] == climate_id and self._permission(settings) == "on")
+                and settings["climate"] == climate_id and self._effective_permission(settings) == "on")
 
     def _can_apply(self, climate_id, mode, settings):
         fresh = self.hass.states.get(climate_id)
@@ -115,7 +120,7 @@ class ClimateController:
                 return
             climate_id = settings["climate"]
             state = self.hass.states.get(climate_id)
-            permission = self._permission(settings)
+            permission = self._effective_permission(settings)
             now = dt_util.utcnow().timestamp()
             current = state.state if state else None
             if (not settings["control_enabled"] or permission != "on"
@@ -149,7 +154,7 @@ class ClimateController:
             try:
                 if decision.action == "off":
                     latest = self.settings
-                    if self._bound(latest) and latest["control_enabled"] and self._permission(latest) == "off":
+                    if self._bound(latest) and latest["control_enabled"] and self._effective_permission(latest) == "off":
                         self.last_command = (now, "off")
                         await self._call("set_hvac_mode", climate_id, hvac_mode="off")
                     return
