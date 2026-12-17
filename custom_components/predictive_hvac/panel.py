@@ -147,6 +147,15 @@ async def ws_settings(hass, connection, msg):
     vol.Required("apply_target"): bool,
     vol.Required("fan_mode"): str,
     vol.Required("swing_mode"): str,
+    # Optional fields preserve compatibility with an older cached panel.
+    vol.Optional("adaptive_fan"): bool,
+    vol.Optional("fan_low_delta"): _number(0.1, 3),
+    vol.Optional("fan_medium_delta"): _number(0.2, 5),
+    vol.Optional("fan_high_delta"): _number(0.3, 8),
+    vol.Optional("adaptive_setpoint"): bool,
+    vol.Optional("setpoint_gain"): _number(0, 2),
+    vol.Optional("setpoint_max_trim"): _number(1, 6),
+    vol.Optional("adaptive_interval_minutes"): vol.All(vol.Coerce(int), vol.Range(min=2, max=30)),
 })
 @websocket_api.async_response
 async def ws_configuration(hass, connection, msg):
@@ -155,7 +164,7 @@ async def ws_configuration(hass, connection, msg):
     if entry is None:
         return
     current = configured_settings(entry)
-    values = {key: msg[key] for key in (*SOURCE_KEYS, *CONTROL_DEFAULTS)}
+    values = {key: msg.get(key, current[key]) for key in (*SOURCE_KEYS, *CONTROL_DEFAULTS)}
     changed = source_reconfigured(current, values)
     if changed:
         values["control_enabled"] = False

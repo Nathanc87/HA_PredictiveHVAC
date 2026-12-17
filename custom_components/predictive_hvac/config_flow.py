@@ -107,5 +107,13 @@ class PredictiveHVACOptionsFlow(config_entries.OptionsFlow):
             vol.Required("apply_target", default=values["apply_target"]): selector.BooleanSelector(),
             vol.Required("minimum_off_minutes", default=values["minimum_off_minutes"]): number(3, 60, 1, "min"),
             vol.Required("minimum_mode_minutes", default=values["minimum_mode_minutes"]): number(5, 180, 1, "min"),
+            vol.Required("adaptive_fan", default=values["adaptive_fan"]): selector.BooleanSelector(),
+            vol.Required("fan_low_delta", default=values["fan_low_delta"]): number(0.1, 3, 0.1, "°C"),
+            vol.Required("fan_medium_delta", default=values["fan_medium_delta"]): number(0.2, 5, 0.1, "°C"),
+            vol.Required("fan_high_delta", default=values["fan_high_delta"]): number(0.3, 8, 0.1, "°C"),
+            vol.Required("adaptive_setpoint", default=values["adaptive_setpoint"]): selector.BooleanSelector(),
+            vol.Required("setpoint_gain", default=values["setpoint_gain"]): number(0, 2, 0.05),
+            vol.Required("setpoint_max_trim", default=values["setpoint_max_trim"]): number(1, 6, 0.5, "°C"),
+            vol.Required("adaptive_interval_minutes", default=values["adaptive_interval_minutes"]): number(2, 30, 1, "min"),
         }
         return self.async_show_form(step_id="init", data_schema=vol.Schema(schema), errors=errors)

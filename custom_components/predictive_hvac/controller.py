@@ -1,17 +1,21 @@
-"""Optional HA climate control. All service calls are gated by policy and permission."""
+"""Optional HA climate control with permission-gated adaptive actuators."""
 from __future__ import annotations
 
 import asyncio
 import logging
+from time import monotonic
 
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 
+from .adaptive import (ADAPTIVE_DEFAULTS, adaptive_setpoint, directional_demand,
+                       fan_tier, quantized_setpoint, smooth_offset, supported_fan)
 from .configuration import bound_sources, configured_settings
 from .control_logic import decide, target_in_native_unit
 from .model import celsius
 
 _LOGGER = logging.getLogger(__name__)
+
 
 class ClimateController:
     def __init__(self, coordinator):
@@ -20,13 +24,32 @@ class ClimateController:
         self.lock = asyncio.Lock()
         self.status = "Control disabled — learning only"
         self.last_command = None
-        self.last_target = None
         self.active = False
         self._published = None
+        self._reset_actuators()
+
+    def _reset_actuators(self):
+        self.session_mode = None
+        self.last_target = None
+        self.last_fixed_fan = None
+        self.last_swing = None
+        self.last_fan_at = None
+        self.last_setpoint_at = None
+        self.last_adaptive_target = None
+        self.fan_level = None
+        self.offset = None
+        self.offset_at = None
+        self.adaptive_signature = None
+        self.desired_fan = None
+        self.desired_setpoint = None
 
     @property
     def settings(self):
         return configured_settings(self.coordinator.entry)
+
+    @property
+    def _unit(self):
+        return self.hass.config.units.temperature_unit
 
     def _permission(self, settings):
         if not settings["permission"]:
@@ -39,10 +62,20 @@ class ClimateController:
 
     def snapshot(self):
         settings = self.settings
+        climate = self.hass.states.get(settings["climate"])
+        attrs = climate.attributes if climate and climate.state not in ("unknown", "unavailable") else {}
         return {
             "control_enabled": settings["control_enabled"],
             "permission_state": self._permission(settings),
             "control_status": self.status,
+            "adaptive_fan": settings["adaptive_fan"],
+            "adaptive_setpoint": settings["adaptive_setpoint"],
+            "actual_ac_temperature": celsius(attrs.get("current_temperature"), self._unit),
+            "actual_ac_setpoint": celsius(attrs.get("temperature"), self._unit),
+            "actual_fan_mode": attrs.get("fan_mode"),
+            "desired_ac_setpoint": self.desired_setpoint,
+            "desired_fan_mode": self.desired_fan,
+            "ac_temperature_offset": round(self.offset, 2) if self.offset is not None else None,
         }
 
     async def _call(self, service, climate_id, **data):
@@ -53,6 +86,12 @@ class ClimateController:
         settings = self.settings
         return (self._bound(settings) and settings["control_enabled"]
                 and settings["climate"] == climate_id and self._permission(settings) == "on")
+
+    def _can_apply(self, climate_id, mode, settings):
+        fresh = self.hass.states.get(climate_id)
+        # Recheck permission, mode and settings immediately before each write.
+        return (self._can_run(climate_id) and self.settings == settings
+                and fresh is not None and fresh.state == mode)
 
     async def async_tick(self):
         try:
@@ -66,22 +105,22 @@ class ClimateController:
     async def _async_tick(self):
         if not self.active:
             return
-        # Serialize service calls; a permission transition that arrives during
-        # an action is queued, then rechecked before any subsequent action.
         async with self.lock:
             if not self.active:
                 return
             settings = self.settings
             if not self._bound(settings):
                 self.status = "Source configuration changing — control paused"
+                self._reset_actuators()
                 return
             climate_id = settings["climate"]
             state = self.hass.states.get(climate_id)
             permission = self._permission(settings)
-            if not settings["control_enabled"] or permission != "on":
-                self.last_target = None
             now = dt_util.utcnow().timestamp()
             current = state.state if state else None
+            if (not settings["control_enabled"] or permission != "on"
+                    or current not in ("heat", "cool")):
+                self._reset_actuators()
             elapsed = max(0, now - state.last_changed.timestamp()) if state else 0
             supported = state.attributes.get("hvac_modes", []) if state else []
             data = self.coordinator.data or {}
@@ -89,7 +128,7 @@ class ClimateController:
             valid_indoor = celsius(inside.state, inside.attributes.get("unit_of_measurement")) if inside else None
             ready = (self.coordinator.last_update_success and valid_indoor is not None
                      and data.get("indoor") is not None
-                     and now - data.get("observed_at", 0) < 600)
+                     and now - (data.get("observed_at") or 0) < 600)
             decision = decide(
                 enabled=settings["control_enabled"], permission=permission,
                 current=current, supported=supported, elapsed=elapsed,
@@ -97,8 +136,11 @@ class ClimateController:
                 min_off_minutes=settings["minimum_off_minutes"], min_mode_minutes=settings["minimum_mode_minutes"],
             )
             self.status = decision.reason
-            # Prevent repeated device commands while waiting for a state report.
-            # An explicit permission-off command can bypass a prior start/change delay.
+            if not ready:
+                self.desired_setpoint = None
+                self.desired_fan = None
+
+            # An explicit permission-off command bypasses prior start/change delay.
             if decision.action and self.last_command:
                 last_at, last_action = self.last_command
                 if now - last_at < 30 and (decision.action != "off" or last_action == "off"):
@@ -106,7 +148,6 @@ class ClimateController:
                     return
             try:
                 if decision.action == "off":
-                    # Revalidate permission and master immediately before the write.
                     latest = self.settings
                     if self._bound(latest) and latest["control_enabled"] and self._permission(latest) == "off":
                         self.last_command = (now, "off")
@@ -117,36 +158,103 @@ class ClimateController:
                         return
                     self.last_command = (now, decision.action)
                     await self._call("set_hvac_mode", climate_id, hvac_mode=decision.mode)
-                    self.last_target = None
-                    # Fan and swing are optional, and never sent unless supported.
-                    for option, capability, service, argument in (
-                        ("fan_mode", "fan_modes", "set_fan_mode", "fan_mode"),
-                        ("swing_mode", "swing_modes", "set_swing_mode", "swing_mode"),
-                    ):
-                        value = settings[option]
-                        if value and value in state.attributes.get(capability, []) and self._can_run(climate_id):
-                            await self._call(service, climate_id, **{argument: value})
-                # Only apply the setpoint on a confirmed running heat/cool mode.
-                # A device may report the new mode slightly after the service returns.
-                if (settings["apply_target"] and self._can_run(climate_id)
-                    and ready and decision.mode in ("heat", "cool")):
-                    fresh = self.hass.states.get(climate_id)
-                    if fresh and fresh.state == decision.mode:
-                        attrs = fresh.attributes
-                        value = target_in_native_unit(data.get("target"), self.hass.config.units.temperature_unit,
-                                                      attrs.get("min_temp"), attrs.get("max_temp"),
-                                                      attrs.get("target_temp_step"))
-                        if value is not None and "temperature" in attrs and self.last_target != (decision.mode, value):
-                            # Do not override user-adjusted setpoint repeatedly while
-                            # the target/mode is unchanged. Apply once per cycle.
-                            reported = attrs.get("temperature")
-                            self.last_target = (decision.mode, value)
-                            if reported != value:
-                                try:
-                                    await self._call("set_temperature", climate_id, temperature=value)
-                                except Exception:
-                                    self.last_target = None
-                                    raise
+                    self._reset_actuators()
+                # The actual AC must confirm heat/cool before any secondary
+                # control. A delayed state report is handled by the next tick.
+                if not ready or decision.mode not in ("heat", "cool"):
+                    return
+                if self._can_apply(climate_id, decision.mode, settings):
+                    await self._async_actuate(climate_id, decision.mode, settings, valid_indoor)
             except (TimeoutError, HomeAssistantError, ValueError) as err:
                 self.status = f"Climate command failed: {str(err)[:180]}"
                 _LOGGER.warning("HVAC control: %s", err)
+
+    async def _async_actuate(self, climate_id, mode, settings, indoor):
+        """Calculate and update secondary controls, but never change power/mode."""
+        if self.session_mode != mode:
+            self._reset_actuators()
+            self.session_mode = mode
+        signature = tuple(settings[key] for key in ADAPTIVE_DEFAULTS)
+        if self.adaptive_signature != signature:
+            self.last_fan_at = self.last_setpoint_at = None
+            self.fan_level = self.last_adaptive_target = None
+            self.offset = self.offset_at = None
+            self.last_fixed_fan = self.last_target = None
+            self.adaptive_signature = signature
+
+        fresh = self.hass.states.get(climate_id)
+        if fresh is None or fresh.state != mode:
+            return
+        attrs = fresh.attributes
+        target = (settings["comfort_min"] + settings["comfort_max"]) / 2
+        now = monotonic()
+        interval = settings["adaptive_interval_minutes"] * 60
+
+        if settings["adaptive_fan"]:
+            thresholds = tuple(settings[key] for key in ("fan_low_delta", "fan_medium_delta", "fan_high_delta"))
+            demand = directional_demand(indoor, target, mode)
+            self.fan_level = fan_tier(demand, thresholds, self.fan_level)
+            self.desired_fan = supported_fan(self.fan_level, attrs.get("fan_modes", []), settings["fan_mode"])
+        else:
+            self.desired_fan = settings["fan_mode"] or None
+            if not self.desired_fan:
+                self.last_fixed_fan = None
+
+        if settings["apply_target"]:
+            if settings["adaptive_setpoint"]:
+                ac_temp = celsius(attrs.get("current_temperature"), self._unit)
+                measured = ac_temp - indoor if ac_temp is not None else None
+                self.offset = smooth_offset(self.offset, measured, now - self.offset_at if self.offset_at else 0,
+                                            settings["setpoint_max_trim"])
+                self.offset_at = now
+                desired_c = adaptive_setpoint(indoor, target, self.offset, settings["setpoint_gain"],
+                                              settings["setpoint_max_trim"])
+                value = quantized_setpoint(desired_c, target, settings["setpoint_max_trim"], self._unit,
+                                           attrs.get("min_temp"), attrs.get("max_temp"), attrs.get("target_temp_step"),
+                                           self.last_adaptive_target)
+            else:
+                self.offset = self.offset_at = None
+                value = target_in_native_unit(target, self._unit, attrs.get("min_temp"),
+                                              attrs.get("max_temp"), attrs.get("target_temp_step"))
+            self.desired_setpoint = celsius(value, self._unit)
+        else:
+            self.offset = self.offset_at = None
+            self.desired_setpoint = None
+            self.last_target = self.last_adaptive_target = self.last_setpoint_at = None
+            value = None
+
+        # Apply the thermostat first. Unlike fixed mode, adaptive mode adjusts
+        # over time; it remains rate-limited independently of fan changes.
+        if value is not None and "temperature" in attrs and self._can_apply(climate_id, mode, settings):
+            if settings["adaptive_setpoint"]:
+                due = self.last_setpoint_at is None or now - self.last_setpoint_at >= interval
+                if attrs.get("temperature") == value:
+                    self.last_adaptive_target = value
+                elif due:
+                    self.last_setpoint_at = now
+                    await self._call("set_temperature", climate_id, temperature=value)
+                    self.last_adaptive_target = value
+            elif self.last_target != (mode, value):
+                if attrs.get("temperature") != value:
+                    await self._call("set_temperature", climate_id, temperature=value)
+                self.last_target = (mode, value)
+
+        if self.desired_fan and self.desired_fan in attrs.get("fan_modes", []) and self._can_apply(climate_id, mode, settings):
+            if settings["adaptive_fan"]:
+                due = self.last_fan_at is None or now - self.last_fan_at >= interval
+                if due and attrs.get("fan_mode") != self.desired_fan:
+                    self.last_fan_at = now
+                    await self._call("set_fan_mode", climate_id, fan_mode=self.desired_fan)
+            elif self.last_fixed_fan != self.desired_fan:
+                if attrs.get("fan_mode") != self.desired_fan:
+                    await self._call("set_fan_mode", climate_id, fan_mode=self.desired_fan)
+                self.last_fixed_fan = self.desired_fan
+
+        swing = settings["swing_mode"]
+        if not swing:
+            self.last_swing = None
+        if (swing and swing != self.last_swing and swing in attrs.get("swing_modes", [])
+                and self._can_apply(climate_id, mode, settings)):
+            if attrs.get("swing_mode") != swing:
+                await self._call("set_swing_mode", climate_id, swing_mode=swing)
+            self.last_swing = swing

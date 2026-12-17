@@ -107,3 +107,24 @@ test("actual measurements and prior forecasts are plotted at their target timest
   assert.equal(charts[0].series[1].points.length,1);
   assert.equal(charts[0].series[2].points.at(-1)[0],4);
 });
+
+test("adaptive settings use configurable thresholds and correction limits",async()=>{
+  const panel=makePanel(), requests=[];
+  panel._hass={states:{},callWS:async msg=>{requests.push(msg);return {configuration:msg,reloading:false};}};
+  panel._load=async()=>{};
+  panel._fillConfiguration=()=>{};
+  for(const [id,value] of Object.entries({"source-indoor":"sensor.room","source-weather":"weather.home","source-climate":"climate.ac","source-permission":"binary_sensor.allow","min-off":"5","min-mode":"30","fan-low-delta":".4","fan-medium-delta":"1","fan-high-delta":"2","setpoint-gain":".75","setpoint-trim":"4","adaptive-interval":"3"}))
+    panel.$(id).value=value;
+  for(const id of ["enable-control","apply-target","adaptive-fan","adaptive-setpoint"]) panel.$(id).checked=true;
+  await panel._saveConfiguration();
+  assert.equal(requests.length,1);
+  assert.equal(requests[0].adaptive_fan,true);
+  assert.equal(requests[0].adaptive_setpoint,true);
+  assert.equal(requests[0].setpoint_gain,.75);
+  assert.equal(requests[0].fan_high_delta,2);
+  assert.equal(requests[0].adaptive_interval_minutes,3);
+  panel.$("fan-high-delta").value="1.1";
+  await panel._saveConfiguration();
+  assert.equal(requests.length,1);
+  assert.match(panel.$("configuration-status").textContent,/increase by at least/);
+});

@@ -45,7 +45,15 @@
           "control_enabled": "Enable climate control",
           "apply_target": "Apply comfort target",
           "minimum_off_minutes": "Minimum off time (minutes)",
-          "minimum_mode_minutes": "Minimum heat/cool mode hold (minutes)"
+          "minimum_mode_minutes": "Minimum heat/cool mode hold (minutes)",
+          "adaptive_fan": "Adaptive fan speed",
+          "fan_low_delta": "Low fan threshold (\u00b0C from target)",
+          "fan_medium_delta": "Medium fan threshold (\u00b0C from target)",
+          "fan_high_delta": "High fan threshold (\u00b0C from target)",
+          "adaptive_setpoint": "Adaptive AC setpoint compensation",
+          "setpoint_gain": "Temperature feedback gain",
+          "setpoint_max_trim": "Maximum setpoint deviation from comfort target (\u00b0C)",
+          "adaptive_interval_minutes": "Minimum adjustment interval (minutes)"
         },
         "description": "Control is disabled when source or permission entities change. Re-enable it after checking the connections. OFF permission stops the AC; ON permits the predictive mode."
       }
@@ -57,7 +65,8 @@
       "duplicate_climate": "This climate is already configured.",
       "invalid_permission": "Select an external permission entity before enabling control.",
       "unsupported_climate": "Climate must support heat, cool and off.",
-      "unsupported_option": "Selected fan or swing mode is not available."
+      "unsupported_option": "Selected fan or swing mode is not available.",
+      "invalid_adaptive": "Fan thresholds must increase by at least 0.2 \u00b0C. Check the adaptation limits."
     }
   }
 }

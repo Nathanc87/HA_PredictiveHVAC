@@ -9,6 +9,8 @@ TEMPS = {
     "high_today": "Forecast high today", "low_today": "Forecast low today",
     "high_tomorrow": "Forecast high tomorrow", "low_tomorrow": "Forecast low tomorrow",
     "target": "Comfort target", "predicted_1h": "Predicted indoor 1h",
+    "actual_ac_temperature": "AC sensor temperature", "actual_ac_setpoint": "Actual AC setpoint",
+    "desired_ac_setpoint": "Desired AC setpoint",
     "predicted_2h": "Predicted indoor 2h", "predicted_4h": "Predicted indoor 4h",
 }
 OTHERS = {
@@ -34,6 +36,9 @@ OTHERS = {
     "ac_action": ("Actual HVAC action", None, "mdi:air-conditioner"),
     "control_status": ("Control status", None, "mdi:thermostat-auto"),
     "permission_state": ("Run permission", None, "mdi:shield-check-outline"),
+    "actual_fan_mode": ("Actual fan mode", None, "mdi:fan"),
+    "desired_fan_mode": ("Desired fan mode", None, "mdi:fan-auto"),
+    "ac_temperature_offset": ("AC sensor temperature offset", "°C", "mdi:thermometer-lines"),
     "file_status": ("CSV status", None, "mdi:file-delimited-outline"),
     "last_sample": ("Last learning sample", None, "mdi:clock-outline"),
 }
@@ -62,7 +67,8 @@ class HVACSensor(HVACEntity, SensorEntity):
 
     @property
     def native_value(self):
-        if self.key in ("control_status", "permission_state") and self.coordinator.controller:
+        if self.key in ("control_status", "permission_state", "actual_ac_temperature", "actual_ac_setpoint",
+                        "desired_ac_setpoint", "actual_fan_mode", "desired_fan_mode", "ac_temperature_offset") and self.coordinator.controller:
             return self.coordinator.controller.snapshot().get(self.key)
         return self.coordinator.data.get(self.key)
 

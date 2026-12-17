@@ -202,6 +202,10 @@ class PredictiveHVACPanel extends HTMLElement {
                 <div class="metricset">${metric("Today's high","high-today")}${metric("Today's low","low-today")}${metric("Tomorrow's high","high-tomorrow")}${metric("Tomorrow's low","low-tomorrow")}</div>
                 <div class="divider"></div><span class="muted" id="forecast-age">—</span>
               </div>
+              <div class="card span-12"><h3>Adaptive climate control</h3>
+                <div class="metricset three">${metric("AC sensor temperature","ac-temperature")}${metric("Actual AC setpoint","ac-setpoint")}${metric("Desired AC setpoint","desired-setpoint")}
+                  ${metric("AC sensor offset","ac-offset")}${metric("Actual fan speed","actual-fan")}${metric("Desired fan speed","desired-fan")}</div>
+              </div>
               <div class="card span-7"><div class="card-head"><h3>Indoor temperature: actual vs predicted</h3>
                 <select id="comparison-horizon" aria-label="Compare historical forecast horizon"><option value="1">1h forecast</option><option value="2">2h forecast</option><option value="4">4h forecast</option></select></div>
                 <canvas id="prediction-chart" role="img" aria-label="Measured indoor temperature in the last four hours and stored and future predictions"></canvas>
@@ -269,6 +273,21 @@ class PredictiveHVACPanel extends HTMLElement {
                     <div class="field"><label for="swing-mode">Swing mode</label><select id="swing-mode"></select></div>
                   </div>
                   <label class="toggle-row"><input type="checkbox" id="apply-target"> Apply comfort target</label>
+                  <h3 style="margin-top:20px">Adaptive control</h3>
+                  <label class="toggle-row"><input type="checkbox" id="adaptive-fan"> Adaptive fan speed</label>
+                  <p class="muted">Quiet near the target, progressing to low, medium and high as the room temperature moves farther from comfort in the selected mode. Uses supported fan speeds.</p>
+                  <div class="settings-grid">
+                    <div class="field"><label for="fan-low-delta">Low fan error (°C)</label><input type="number" id="fan-low-delta" min=".1" max="3" step=".1" required></div>
+                    <div class="field"><label for="fan-medium-delta">Medium fan error (°C)</label><input type="number" id="fan-medium-delta" min=".2" max="5" step=".1" required></div>
+                    <div class="field"><label for="fan-high-delta">High fan error (°C)</label><input type="number" id="fan-high-delta" min=".3" max="8" step=".1" required></div>
+                    <div class="field"><label for="adaptive-interval">Minimum adjustment interval (min)</label><input type="number" id="adaptive-interval" min="2" max="30" step="1" required></div>
+                  </div>
+                  <label class="toggle-row"><input type="checkbox" id="adaptive-setpoint"> Adaptive AC setpoint</label>
+                  <p class="muted">Requires Apply comfort target. Compensates for the AC sensor's difference from the room sensor and adjusts the setpoint to reduce room temperature error.</p>
+                  <div class="settings-grid">
+                    <div class="field"><label for="setpoint-gain">Setpoint correction gain</label><input type="number" id="setpoint-gain" min="0" max="2" step=".05" required></div>
+                    <div class="field"><label for="setpoint-trim">Maximum setpoint adjustment (°C)</label><input type="number" id="setpoint-trim" min="1" max="6" step=".5" required></div>
+                  </div>
                   <p class="muted">Changes to connected entities disarm control. Each indoor/weather/climate combination keeps its own learning history.</p>
                   <div class="buttons"><button class="btn primary" id="save-configuration" type="submit">Save connections &amp; control</button><button class="btn" id="reset-configuration" type="button">Revert</button></div>
                   <p class="status" id="configuration-status" role="status"></p>
@@ -375,6 +394,12 @@ class PredictiveHVACPanel extends HTMLElement {
     this._text("mode",human(mode)); this._text("reason",a.reason || "—");
     this._text("preferred-mode",human(a.preferred_mode)); this._text("actual-mode",human(a.ac_mode));
     this._text("actual-action",human(a.ac_action));
+    this._text("ac-temperature",temp(a.actual_ac_temperature));
+    this._text("ac-setpoint",temp(a.actual_ac_setpoint));
+    this._text("desired-setpoint",temp(a.desired_ac_setpoint));
+    this._text("ac-offset",validNumber(a.ac_temperature_offset) ? (a.ac_temperature_offset>0?"+":"")+number(a.ac_temperature_offset,2)+"°C" : "—");
+    this._text("actual-fan",human(a.actual_fan_mode));
+    this._text("desired-fan",human(a.desired_fan_mode));
     const control = a.control_enabled ?? this._entry.control?.control_enabled ?? false;
     this._text("control-enabled",control ? "Enabled" : "Disabled");
     this._text("run-permission",human(a.permission_state || this._entry.control?.permission_state));
@@ -469,6 +494,14 @@ class PredictiveHVACPanel extends HTMLElement {
     this.$("apply-target").checked=Boolean(c.apply_target);
     this.$("min-off").value=c.minimum_off_minutes;
     this.$("min-mode").value=c.minimum_mode_minutes;
+    this.$("adaptive-fan").checked=Boolean(c.adaptive_fan);
+    this.$("adaptive-setpoint").checked=Boolean(c.adaptive_setpoint);
+    this.$("fan-low-delta").value=c.fan_low_delta ?? .4;
+    this.$("fan-medium-delta").value=c.fan_medium_delta ?? 1;
+    this.$("fan-high-delta").value=c.fan_high_delta ?? 2;
+    this.$("setpoint-gain").value=c.setpoint_gain ?? .75;
+    this.$("setpoint-trim").value=c.setpoint_max_trim ?? 4;
+    this.$("adaptive-interval").value=c.adaptive_interval_minutes ?? 3;
   }
   async _saveConfiguration() {
     if(this._busy||!this._entry) return;
@@ -477,10 +510,20 @@ class PredictiveHVACPanel extends HTMLElement {
       climate:this.$("source-climate").value,permission:this.$("source-permission").value,
       control_enabled:this.$("enable-control").checked,apply_target:this.$("apply-target").checked,
       minimum_off_minutes:Number(this.$("min-off").value),minimum_mode_minutes:Number(this.$("min-mode").value),
-      fan_mode:this.$("fan-mode").value,swing_mode:this.$("swing-mode").value
+      fan_mode:this.$("fan-mode").value,swing_mode:this.$("swing-mode").value,
+      adaptive_fan:this.$("adaptive-fan").checked,adaptive_setpoint:this.$("adaptive-setpoint").checked,
+      fan_low_delta:Number(this.$("fan-low-delta").value),fan_medium_delta:Number(this.$("fan-medium-delta").value),
+      fan_high_delta:Number(this.$("fan-high-delta").value),setpoint_gain:Number(this.$("setpoint-gain").value),
+      setpoint_max_trim:Number(this.$("setpoint-trim").value),adaptive_interval_minutes:Number(this.$("adaptive-interval").value)
     };
     if(values.control_enabled && !values.permission) {
       this._status("configuration-status","Select a run permission entity before enabling control.",true);return;
+    }
+    if(values.fan_medium_delta-values.fan_low_delta<.2-1e-9 || values.fan_high_delta-values.fan_medium_delta<.2-1e-9) {
+      this._status("configuration-status","Fan thresholds must increase by at least 0.2°C.",true);return;
+    }
+    if(values.adaptive_setpoint && !values.apply_target) {
+      this._status("configuration-status","Enable Apply comfort target to use adaptive AC setpoint.",true);return;
     }
     this._busy=true;this._setBusy(true);this._status("configuration-status","Saving…");
     try {
@@ -504,7 +547,7 @@ class PredictiveHVACPanel extends HTMLElement {
     finally{this._busy=false;this._setBusy(false);}
   }
   _setBusy(value) {
-    for (const id of ["save-settings","reset-settings","import-csv","export-csv","entry-select","comfort-min","comfort-max","horizon","margin","save-configuration","reset-configuration","source-indoor","source-weather","source-climate","source-permission","enable-control","apply-target","min-off","min-mode","fan-mode","swing-mode"])
+    for (const id of ["save-settings","reset-settings","import-csv","export-csv","entry-select","comfort-min","comfort-max","horizon","margin","save-configuration","reset-configuration","source-indoor","source-weather","source-climate","source-permission","enable-control","apply-target","min-off","min-mode","fan-mode","swing-mode","adaptive-fan","adaptive-setpoint","fan-low-delta","fan-medium-delta","fan-high-delta","setpoint-gain","setpoint-trim","adaptive-interval"])
       this.$(id).disabled = value;
   }
   async _csv(action) {

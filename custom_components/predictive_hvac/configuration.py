@@ -5,6 +5,7 @@ import hashlib
 import json
 
 from .const import DEFAULTS
+from .adaptive import ADAPTIVE_DEFAULTS
 
 SOURCE_KEYS = ("indoor", "weather", "climate")
 CONTROL_DEFAULTS = {
@@ -15,6 +16,7 @@ CONTROL_DEFAULTS = {
     "apply_target": True,
     "fan_mode": "",
     "swing_mode": "",
+    **ADAPTIVE_DEFAULTS,
 }
 CONFIG_DEFAULTS = {**DEFAULTS, **CONTROL_DEFAULTS}
 

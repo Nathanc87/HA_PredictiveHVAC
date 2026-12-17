@@ -2,6 +2,7 @@
 from homeassistant.helpers import entity_registry as er
 
 from .configuration import SOURCE_KEYS, configured_settings
+from .adaptive import valid_adaptive_options
 from .const import DOMAIN
 
 
@@ -21,6 +22,8 @@ def validate_sources(hass, entry, values):
 
 
 def validate_control(hass, values):
+    if not valid_adaptive_options(values):
+        return "invalid_adaptive", "Fan thresholds must increase by at least 0.2 °C; check the adaptation limits"
     permission = values.get("permission", "")
     if permission:
         if not permission.startswith(("binary_sensor.", "input_boolean.", "switch.")) or hass.states.get(permission) is None:

@@ -6,7 +6,7 @@ daily weather forecasts and a locally learned model of the building.
 
 **Climate control is disabled by default.** If enabled, a user-selected
 external permission entity determines when the HVAC is allowed to run.
-The integration chooses the mode and optional setpoint; it does not calculate
+The integration chooses the mode, optional fan speed and optional setpoint; it does not calculate
 solar availability. Learning continues even if climate control is disabled.
 
 ## Install (HACS)
@@ -26,9 +26,9 @@ The integration uses Home Assistant's daily weather forecast action. Hourly
 forecast support is **not** required. Missing forecast extrema remain unknown.
 No additional Python packages or API keys are required. Target HA: 2025.6+;
 The initial advisory integration has been checked on a running HA instance;
-the v0.3.0 climate control and new settings require live verification.
+the v0.4.0 adaptive controls require live verification.
 
-## Optional climate control (v0.3.0)
+## Optional climate control
 
 Configure it in the Predictive HVAC sidebar under **Settings → Connected
 entities / Climate control**:
@@ -58,12 +58,57 @@ Control also pauses when the climate entity is unavailable. A missing or stale
 temperature/prediction prevents a start or mode change, but does not prevent an
 explicit permission-off stop. The HVAC must advertise heat, cool and off modes.
 Setpoints are rounded to the device's supported temperature step and clamped
-to its range. Configured fan/swing modes are sent on starts or mode changes.
+to its range. Fixed fan/swing modes are applied once for each active mode/session (or when the configured selection changes).
 A minimum mode hold prevents rapid reversals; permission-off always wins.
 The master switch (`switch.predictive_hvac_climate_control`, default entity
 ID) allows manual operation without disabling learning. Turning the master
 off leaves the AC in its current state; if you want to turn it off first,
 set permission off while automatic control is still enabled.
+
+### Adaptive fan speed and AC setpoint (v0.4.0)
+
+Both features are opt-in. Enable them in the sidebar under **Settings →
+Climate control → Adaptive control**. Existing installations retain fixed
+fan and target settings until the adaptive features are enabled.
+
+The separate indoor sensor is the room-temperature reference. The fan starts
+from these adjustable thresholds, measured in the heating/cooling direction
+relative to the midpoint of the comfort band:
+
+| Room error in selected direction | Fan speed |
+|---|---|
+| Less than 0.4 °C (including overshoot) | Quiet |
+| 0.4–1.0 °C | Low |
+| 1.0–2.0 °C | Medium |
+| 2.0 °C or more | High |
+
+Fan changes use 0.15 °C hysteresis. Unsupported named speeds are mapped to
+the nearest advertised standard speed; otherwise auto or the configured
+supported fixed speed is used, if available.
+
+Enable both **Apply comfort target** and **Adaptive AC setpoint** to let the
+controller adjust the appliance thermostat. It filters the difference
+between the AC's internal temperature and the separate room sensor (10-minute
+time constant). The compensated setpoint is the comfort midpoint plus that
+offset, minus the room-temperature error multiplied by an adjustable gain
+(default 0.75). For example, if the room is at its 25 °C target while the AC
+sensor reads 28 °C, the compensated AC setpoint is 28 °C. If the AC sensor
+is unavailable, proportional room-temperature feedback still works.
+
+The adjustment is limited to ±4 °C by default, constrained to the device's
+temperature range and supported step. The fan and setpoint independently
+have a configurable minimum command interval (default three minutes).
+Setpoint quantization also uses hysteresis to avoid bouncing between steps.
+Both adaptive controls are active only while external run permission and
+master control are enabled and the AC confirms a supported heat/cool mode.
+They do not change the existing power logic or predictive model.
+
+The overview and new ordinary entities expose the AC's internal temperature,
+actual and desired setpoint, actual and desired fan speed, and filtered
+temperature offset. These are useful for monitoring and tuning the room
+response. Adaptive compensation is feedback control, not a learned compressor
+model, and maintaining an exact room temperature is not guaranteed. Disable
+the adaptive controls or master control if you want manual fan/setpoint control.
 
 Two sensors intentionally have different meanings:
 
@@ -203,6 +248,10 @@ storage is distinct from any previous notify-based logging automation. Keep
 the old YAML logging in place until you have confirmed import and new sampling.
 
 ## Releases
+
+Version 0.4.0 adds optional adaptive fan speed, bounded temperature-offset
+compensation and proportional setpoint adjustments, with diagnostics and sidebar
+settings. Existing power permission, mode selection and learning are unchanged.
 
 Version 0.3.0 adds permission-gated climate control (off by default), editable
 source mapping, separated learning profiles, a master switch and actual-versus-
