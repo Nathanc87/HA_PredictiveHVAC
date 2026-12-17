@@ -86,10 +86,11 @@ def points_from(samples: list[Sample], zone: ZoneInfo):
     return passive, heating, cooling
 
 def estimate(points: list[Point], gap: float, hour: float, now: float) -> tuple[float, int, int]:
-    """Weight comparable off intervals by temperature difference, hour, and recency.
+    """Blend recent comparable behaviour with matching prior-year seasons.
 
-    Only sufficiently similar observations contribute to confidence. Blend with a
-    conservative physics-inspired baseline while the training set is sparse.
+    Recent samples remain dominant. Previous-year samples contribute only when
+    close to the same annual season, preventing unrelated winter/summer data
+    from overpowering recent changes to the building or equipment.
     """
     candidates = []
     for p in points:
@@ -99,10 +100,20 @@ def estimate(points: list[Point], gap: float, hour: float, now: float) -> tuple[
         if hour_gap > 4 or gap_delta > 5:
             continue
         age_days = max(0, (now - p.ts) / 86400)
-        weight = exp(-gap_delta / 3 - hour_gap / 2 - age_days / 60)
+        similarity = exp(-gap_delta / 3 - hour_gap / 2)
+        recent = 0.8 * exp(-age_days / 60)
+        # Small seasonal influence around the same time of year in prior years.
+        annual_distance = min(abs(age_days - 365.25), abs(age_days - 730.5))
+        seasonal = 0.2 * exp(-annual_distance / 30) if age_days >= 300 else 0.0
+        weight = similarity * (recent + seasonal)
+        if weight < 1e-6:
+            continue
         candidates.append((p, weight))
-    count = len(candidates)
-    days = len({p.day for p, _ in candidates})
+    # Do not count negligible old weights as strong training evidence.
+    peak = max((w for _, w in candidates), default=0)
+    significant = [p for p, w in candidates if peak and w >= peak * 0.05]
+    count = len(significant)
+    days = len({p.day for p in significant})
     baseline = max(-1.5, min(1.5, gap * 0.06))
     if not candidates:
         return baseline, 0, 0
