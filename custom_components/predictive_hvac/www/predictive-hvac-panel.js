@@ -647,24 +647,22 @@ class PredictiveHVACPanel extends HTMLElement {
     }
     const earlier=history.map(row=>[(row[0]+horizon*3600-origin)/3600,row[({1:4,2:5,4:6})[horizon]]])
       .filter(point=>point[0]>=-4 && point[0]<=0);
-    const predicted = [[0,a.indoor],[1,a.predicted_1h],[2,a.predicted_2h],[4,a.predicted_4h]];
+    const predicted = [[0,a.indoor],[1,a.predicted_1h],[2,a.predicted_2h],[4,a.predicted_4h]].filter(point=>point[0]<=horizon);
     const actualOutdoor=history.filter(row=>row[0]>=origin-4*3600 && row[0]<=origin)
       .map(row=>[(row[0]-origin)/3600,row[2]]);
     if(validNumber(a.outdoor)) actualOutdoor.push([0,a.outdoor]);
     const forecastOutdoor=(a.hourly_forecast||[]).map(point=>[(point[0]-origin)/3600,point[1]])
-      .filter(point=>point[0]>=0 && point[0]<=4);
+      .filter(point=>point[0]>=0 && point[0]<=horizon);
     if(validNumber(a.outdoor)) forecastOutdoor.unshift([0,a.outdoor]);
     this._chart(this.$("prediction-chart"),{
       series:[{points:actual,color:"--ph-accent",gap:26/60},{points:earlier,color:"--ph-heat",gap:26/60,dash:[3,4]},
               {points:predicted,color:"--ph-cool",dots:true,dash:[6,4]},
               {points:actualOutdoor,color:"--ph-heat",gap:26/60},
               {points:forecastOutdoor,color:"--ph-heat",dots:true,dash:[8,4],gap:1.5}],
-      band, minX:-4,maxX:4, nowLine:0,
-      ticks:[-4,-2,0,2,4], label:v=>v===0?"Now":(v>0?"+":"")+v+"h", empty:"Temperature data unavailable"
+      band, minX:-4,maxX:horizon, nowLine:0,
+      ticks:[-4,-2,0,...(horizon===1?[1]:horizon===2?[2]:[2,4])], label:v=>v===0?"Now":(v>0?"+":"")+v+"h", empty:"Temperature data unavailable"
     });
-    this._text("forecast-comparison",earlier.some(p=>validNumber(p[1])) ?
-      "Earlier "+horizon+"h forecasts align with their target time. Projections assume AC off; actual may include HVAC operation." :
-      "Earlier forecasts will appear as this version collects new data. Current outlook assumes AC off.");
+    this._text("forecast-comparison","Showing the next "+horizon+"h of indoor prediction and outdoor forecast. "+(earlier.some(p=>validNumber(p[1])) ? "Earlier "+horizon+"h indoor forecasts align with their target time. " : "Historical "+horizon+"h comparisons will appear after sufficient forecasts have been recorded. ")+"Indoor projections assume AC off; actual may include HVAC operation.");
     const outdoor = this.$("show-outdoor").checked;
     this.$("outdoor-legend").hidden = !outdoor;
     const series = [{points:history.map(row=>[row[0],row[1]]),color:"--ph-accent"}];
