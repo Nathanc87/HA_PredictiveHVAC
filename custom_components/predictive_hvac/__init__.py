@@ -1,0 +1,35 @@
+"""Predictive HVAC: advisory thermal model, independent of HVAC power control."""
+from pathlib import Path
+
+from homeassistant.components.http import StaticPathConfig
+
+from .const import CARD_URL, PLATFORMS
+from .coordinator import HVACCoordinator
+
+async def async_setup(hass, config):
+    """Serve the bundled dashboard card without exposing the learning store."""
+    await hass.http.async_register_static_paths([
+        StaticPathConfig(CARD_URL, str(Path(__file__).parent / "www" / "predictive-hvac-card.js"), False)
+    ])
+    return True
+
+async def async_setup_entry(hass, entry):
+    coordinator = HVACCoordinator(hass, entry)
+    await coordinator.async_load()
+    await coordinator.async_config_entry_first_refresh()
+    entry.runtime_data = coordinator
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    entry.async_on_unload(entry.add_update_listener(_async_options_changed))
+    return True
+
+async def _async_options_changed(hass, entry):
+    await entry.runtime_data.async_request_refresh()
+
+async def async_unload_entry(hass, entry):
+    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+async def async_remove_entry(hass, entry):
+    """Remove only this entry's private learning storage."""
+    from homeassistant.helpers.storage import Store
+    from .const import DOMAIN
+    await Store(hass, 1, f"{DOMAIN}.{entry.entry_id}").async_remove()

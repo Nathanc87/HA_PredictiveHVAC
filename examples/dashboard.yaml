@@ -1,0 +1,22 @@
+type: vertical-stack
+cards:
+  - type: custom:predictive-hvac-card
+    entity: sensor.predictive_hvac_recommended_mode
+  - type: entities
+    title: Predictive HVAC settings
+    entities:
+      - number.predictive_hvac_comfort_minimum
+      - number.predictive_hvac_comfort_maximum
+      - number.predictive_hvac_prediction_horizon
+      - number.predictive_hvac_prediction_margin
+      - button.predictive_hvac_import_legacy_csv
+      - button.predictive_hvac_export_learning_csv
+      - sensor.predictive_hvac_csv_status
+  - type: history-graph
+    title: Indoor and predicted temperature
+    hours_to_show: 24
+    entities:
+      - sensor.predictive_hvac_indoor_temperature
+      - sensor.predictive_hvac_comfort_target
+      - sensor.predictive_hvac_predicted_indoor_1h
+      - sensor.predictive_hvac_predicted_indoor_4h

@@ -1,0 +1,12 @@
+{
+  "domain": "predictive_hvac",
+  "name": "Predictive HVAC",
+  "codeowners": ["@Nathanc87"],
+  "config_flow": true,
+  "dependencies": ["http"],
+  "documentation": "https://github.com/Nathanc87/HA_PredictiveHVAC",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/Nathanc87/HA_PredictiveHVAC/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

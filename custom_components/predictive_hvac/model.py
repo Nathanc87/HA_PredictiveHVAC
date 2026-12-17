@@ -1,0 +1,210 @@
+"""Pure-Python thermal model. Temperatures are always Celsius internally."""
+from __future__ import annotations
+
+from dataclasses import dataclass, asdict
+from datetime import datetime, timedelta
+from math import exp, isfinite
+from statistics import median
+from typing import Any
+from zoneinfo import ZoneInfo
+
+MIN_POINTS = 24
+MIN_DAYS = 3
+
+def numeric(value: Any, minimum: float = -70, maximum: float = 80) -> float | None:
+    """Reject missing, infinite and physically implausible readings."""
+    try:
+        result = float(value)
+        return result if isfinite(result) and minimum <= result <= maximum else None
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+def celsius(value: Any, unit: str | None = None) -> float | None:
+    """Convert HA's reported native temperature unit to Celsius."""
+    if unit in ("°F", "F"):
+        reading = numeric(value, -100, 200)
+        return None if reading is None else numeric((reading - 32) * 5 / 9)
+    if unit in ("K", "°K"):
+        reading = numeric(value, 150, 400)
+        return None if reading is None else numeric(reading - 273.15)
+    if unit not in (None, "°C", "C"):
+        return None
+    return numeric(value)
+
+@dataclass(frozen=True)
+class Sample:
+    ts: float
+    indoor: float | None
+    outdoor: float | None
+    mode: str
+    action: str | None = None
+    high_today: float | None = None
+    low_today: float | None = None
+    high_tomorrow: float | None = None
+    low_tomorrow: float | None = None
+    stable_since: float | None = None
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+@dataclass(frozen=True)
+class Point:
+    ts: float
+    hour: float
+    gap: float
+    rate: float
+    day: str
+
+def hour_of(dt: datetime) -> float:
+    return dt.hour + dt.minute / 60
+
+def points_from(samples: list[Sample], zone: ZoneInfo):
+    """Only use consecutive, valid 10–25-minute observations in the same mode."""
+    passive, heating, cooling = [], [], []
+    for prev, curr in zip(samples, samples[1:]):
+        elapsed = (curr.ts - prev.ts) / 3600
+        if not 10 / 60 <= elapsed <= 25 / 60:
+            continue
+        if None in (prev.indoor, curr.indoor, prev.outdoor, curr.outdoor):
+            continue
+        if curr.stable_since is not None and curr.stable_since > prev.ts:
+            continue
+        rate = (curr.indoor - prev.indoor) / elapsed
+        if abs(rate) > 4:  # likely sensor spike or relocation
+            continue
+        dt = datetime.fromtimestamp(prev.ts, zone)
+        point = Point(prev.ts, hour_of(dt), prev.outdoor - prev.indoor, rate, dt.date().isoformat())
+        if prev.mode == curr.mode == "off":
+            passive.append(point)
+        elif prev.action == curr.action == "heating" and prev.mode == curr.mode == "heat":
+            heating.append(point)
+        elif prev.action == curr.action == "cooling" and prev.mode == curr.mode == "cool":
+            cooling.append(point)
+    return passive, heating, cooling
+
+def estimate(points: list[Point], gap: float, hour: float, now: float) -> tuple[float, int, int]:
+    """Weight comparable off intervals by temperature difference, hour, and recency.
+
+    Only sufficiently similar observations contribute to confidence. Blend with a
+    conservative physics-inspired baseline while the training set is sparse.
+    """
+    candidates = []
+    for p in points:
+        hour_gap = abs(p.hour - hour)
+        hour_gap = min(hour_gap, 24 - hour_gap)
+        gap_delta = abs(p.gap - gap)
+        if hour_gap > 4 or gap_delta > 5:
+            continue
+        age_days = max(0, (now - p.ts) / 86400)
+        weight = exp(-gap_delta / 3 - hour_gap / 2 - age_days / 60)
+        candidates.append((p, weight))
+    count = len(candidates)
+    days = len({p.day for p, _ in candidates})
+    baseline = max(-1.5, min(1.5, gap * 0.06))
+    if not candidates:
+        return baseline, 0, 0
+    center = median(p.rate for p, _ in candidates)
+    total = sum(w for _, w in candidates)
+    learned = sum(max(center - 0.8, min(center + 0.8, p.rate)) * w for p, w in candidates) / total
+    blend = min(1.0, count / MIN_POINTS, days / MIN_DAYS)
+    return max(-2, min(2, learned * blend + baseline * (1 - blend))), count, days
+
+def forecast_outdoor(outdoor: float, now: datetime, at: datetime, forecast: dict) -> float:
+    """Approximate near-term outdoor movement from daily extrema, not hourly data."""
+    # Use local wall-clock time; daily high/low alone cannot specify hourly weather.
+    tomorrow = at.date() == now.date() + timedelta(days=1)
+    suffix = "tomorrow" if tomorrow else "today"
+    high = forecast.get("high_" + suffix)
+    low = forecast.get("low_" + suffix)
+    hour = hour_of(at)
+    hours = max(0, (at.timestamp() - now.timestamp()) / 3600)
+    # Daytime high is a soft anchor; don't use tomorrow's low for today.
+    if 7 <= hour < 17 and high is not None:
+        anchor = high
+        # Avoid treating a daily maximum as sustained ambient temperature.
+        blend = min(0.65, hours * 0.18)
+    elif (hour >= 17 or hour < 7) and low is not None:
+        anchor = low
+        blend = min(0.5, hours * 0.12)
+    else:
+        return outdoor
+    return outdoor + (anchor - outdoor) * blend
+
+def predict(samples: list[Sample], indoor: float | None, outdoor: float | None,
+            now: datetime, forecast: dict, settings: dict, ac_mode: str,
+            zone: ZoneInfo) -> dict:
+    """Produce a 1/2/4-hour no-HVAC projection and separate direction/need."""
+    low, high = settings["comfort_min"], settings["comfort_max"]
+    target = (low + high) / 2
+    horizon, margin = int(settings["horizon"]), settings["prediction_margin"]
+    passive, heating, cooling = points_from(samples, zone)
+    result = {
+        "indoor": indoor, "outdoor": outdoor, "comfort_min": low, "comfort_max": high,
+        "target": round(target, 2), "prediction_horizon": horizon,
+        "mode": "unknown", "preferred_mode": "unknown", "reason": "Indoor temperature unavailable",
+        "heat_score": None, "cool_score": None, "predicted_1h": None,
+        "predicted_2h": None, "predicted_4h": None, "passive_rate": None,
+        "heat_rate": None, "cool_rate": None, "learning_samples": len(samples),
+        "passive_samples": len(passive), "heating_samples": len(heating),
+        "cooling_samples": len(cooling), "similar_samples": 0, "confidence": "unavailable",
+        "temperature_change": None, "temperature_change_minutes": None,
+    }
+    for key, points in (("heat_rate", heating), ("cool_rate", cooling)):
+        if len(points) >= MIN_POINTS and len({p.day for p in points}) >= MIN_DAYS:
+            result[key] = round(median(p.rate for p in points), 2)
+    if len(samples) >= 2:
+        a, b = samples[-2:]
+        elapsed = (b.ts - a.ts) / 60
+        if 10 <= elapsed <= 25 and None not in (a.indoor, b.indoor) and now.timestamp() - b.ts <= 25 * 60:
+            result["temperature_change"] = round(b.indoor - a.indoor, 2)
+            result["temperature_change_minutes"] = round(elapsed, 1)
+    if indoor is None:
+        return result
+    predictions = []
+    if outdoor is not None:
+        rate, count, days = estimate(passive, outdoor - indoor, hour_of(now), now.timestamp())
+        result.update(passive_rate=round(rate, 2), similar_samples=count,
+                      confidence="learned" if count >= MIN_POINTS and days >= MIN_DAYS else
+                      "blended" if count else "baseline")
+        temp = indoor
+        for step in range(1, 17):
+            at = now + timedelta(minutes=15 * step)
+            ambient = forecast_outdoor(outdoor, now, at, forecast)
+            rate, _, _ = estimate(passive, ambient - temp, hour_of(at), now.timestamp())
+            temp += rate * 0.25
+            predictions.append(temp)
+            if step in (4, 8, 16):
+                result[f"predicted_{step // 4}h"] = round(temp, 2)
+    else:
+        result["confidence"] = "indoor_only"
+    considered = [indoor] + predictions[:horizon * 4]
+    heat_risk = max(0, low - min(considered))
+    cool_risk = max(0, max(considered) - high)
+    # Scores are normalized degree-of-discomfort indicators, not probabilities.
+    result["heat_score"] = round(min(10, heat_risk * 4), 1)
+    result["cool_score"] = round(min(10, cool_risk * 4), 1)
+    if indoor < low:
+        mode, reason = "heat", "Indoor temperature below comfort minimum"
+    elif indoor > high:
+        mode, reason = "cool", "Indoor temperature above comfort maximum"
+    elif heat_risk > margin and heat_risk >= cool_risk:
+        mode, reason = "heat", "Projected indoor temperature below comfort range"
+    elif cool_risk > margin:
+        mode, reason = "cool", "Projected indoor temperature above comfort range"
+    else:
+        mode, reason = "idle", "Indoor temperature and available projection within comfort tolerance"
+    # Solar automation may still want to run in idle; choose the least disruptive direction.
+    if mode != "idle":
+        preferred = mode
+    elif abs(heat_risk - cool_risk) >= 0.05:
+        preferred = "heat" if heat_risk > cool_risk else "cool"
+    elif predictions and abs(predictions[horizon * 4 - 1] - indoor) >= 0.15:
+        preferred = "cool" if predictions[horizon * 4 - 1] > indoor else "heat"
+    elif ac_mode in ("heat", "cool"):
+        preferred = ac_mode
+    else:
+        preferred = "heat" if indoor < target else "cool"
+    if outdoor is None:
+        reason += "; outdoor data unavailable, indoor-only decision"
+    result.update(mode=mode, preferred_mode=preferred, reason=reason)
+    return result

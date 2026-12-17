@@ -1,0 +1,73 @@
+"""Local CSV migration, export and bounded sample retention."""
+from __future__ import annotations
+
+import csv
+from datetime import datetime, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from .const import HISTORY_DAYS, MAX_SAMPLES
+from .model import Sample, numeric
+
+FIELDS = ["timestamp", "indoor_temperature", "outdoor_temperature", "forecast_high_today",
+          "forecast_low_today", "forecast_high_tomorrow", "forecast_low_tomorrow",
+          "temperature_change", "ac_state", "ac_action", "predictive_mode", "heat_score", "cool_score",
+          "stable_since"]
+
+def merge_samples(existing: list[Sample], incoming: list[Sample], now: float) -> list[Sample]:
+    # Existing entries win exact timestamp duplicates. Drop future and expired rows.
+    by_ts = {s.ts: s for s in incoming}
+    by_ts.update({s.ts: s for s in existing})
+    cutoff = now - HISTORY_DAYS * 86400
+    return sorted((s for s in by_ts.values() if cutoff <= s.ts <= now + 60),
+                  key=lambda s: s.ts)[-MAX_SAMPLES:]
+
+def import_csv(path: Path, zone: ZoneInfo) -> tuple[list[Sample], int]:
+    """Read the legacy 13-column log (including its original 11-column header).
+
+    The logger's old forecast sentinel (-1) is ignored. Neither stored predictions
+    nor old temperature_change values are used for training. CSV must be Celsius.
+    """
+    samples, rejected = [], 0
+    if path.stat().st_size > 30 * 1024 * 1024:
+        raise ValueError("CSV exceeds 30 MB")
+    with path.open(encoding="utf-8-sig", newline="") as file:
+        for row in csv.reader(file):
+            if not row or row[0].strip().lower() in ("timestamp", "datetime", "time", "date"):
+                continue
+            try:
+                if len(row) not in (11, 13, 14):
+                    raise ValueError("Malformed row")
+                stamp = datetime.fromisoformat(row[0].strip().replace("Z", "+00:00"))
+                if stamp.tzinfo is None:
+                    stamp = stamp.replace(tzinfo=zone)
+                indoor = numeric(row[1], 0, 60)
+                outdoor = numeric(row[2])
+                mode = row[8].strip().lower()
+                if mode not in ("off", "heat", "cool", "heat_cool", "auto", "dry", "fan_only"):
+                    raise ValueError("Unknown mode")
+                if indoor is None:
+                    raise ValueError("Missing indoor temperature")
+                action = row[9].strip().lower()
+                def forecast(i):
+                    value = numeric(row[i])
+                    # Zero was also used by early logger versions for missing lows.
+                    return None if len(row) != 14 and value in (-1, 0) else value
+                stable = numeric(row[13], 0, 4e9) if len(row) == 14 else None
+                samples.append(Sample(stamp.timestamp(), indoor, outdoor, mode,
+                                      action if action in ("heating", "cooling", "idle", "off") else None,
+                                      forecast(3), forecast(4), forecast(5), forecast(6), stable))
+            except (ValueError, IndexError, OverflowError, OSError):
+                rejected += 1
+    return samples, rejected
+
+def export_csv(path: Path, samples: list[Sample]) -> None:
+    tmp = path.with_suffix(".tmp")
+    with tmp.open("w", encoding="utf-8", newline="") as file:
+        writer = csv.writer(file)
+        writer.writerow(FIELDS)
+        for s in samples:
+            writer.writerow([datetime.fromtimestamp(s.ts, timezone.utc).isoformat(), s.indoor,
+                             s.outdoor, s.high_today, s.low_today, s.high_tomorrow, s.low_tomorrow,
+                             None, s.mode, s.action, None, None, None, s.stable_since])
+    tmp.replace(path)

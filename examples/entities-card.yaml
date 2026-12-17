@@ -1,0 +1,26 @@
+type: entities
+title: Predictive HVAC
+entities:
+  - sensor.predictive_hvac_recommended_mode
+  - sensor.predictive_hvac_solar_operating_mode
+  - sensor.predictive_hvac_indoor_temperature
+  - sensor.predictive_hvac_outdoor_temperature
+  - sensor.predictive_hvac_comfort_target
+  - sensor.predictive_hvac_forecast_high_today
+  - sensor.predictive_hvac_forecast_low_today
+  - sensor.predictive_hvac_forecast_high_tomorrow
+  - sensor.predictive_hvac_forecast_low_tomorrow
+  - sensor.predictive_hvac_predicted_indoor_1h
+  - sensor.predictive_hvac_predicted_indoor_2h
+  - sensor.predictive_hvac_predicted_indoor_4h
+  - sensor.predictive_hvac_heat_score
+  - sensor.predictive_hvac_cool_score
+  - sensor.predictive_hvac_learning_confidence
+  - sensor.predictive_hvac_learning_samples
+  - sensor.predictive_hvac_passive_temperature_rate
+  - sensor.predictive_hvac_indoor_temperature_change
+  - sensor.predictive_hvac_recommendation_reason
+  - number.predictive_hvac_comfort_minimum
+  - number.predictive_hvac_comfort_maximum
+  - number.predictive_hvac_prediction_horizon
+  - number.predictive_hvac_prediction_margin

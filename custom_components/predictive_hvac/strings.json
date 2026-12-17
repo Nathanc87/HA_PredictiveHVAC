@@ -1,0 +1,43 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Predictive HVAC",
+        "description": "Select your indoor temperature, daily weather and climate entities. This integration only makes recommendations; existing solar automation remains in control.",
+        "data": {
+          "name": "Name",
+          "indoor": "Indoor temperature sensor",
+          "weather": "Weather entity",
+          "climate": "Air conditioner / heater",
+          "comfort_min": "Comfort minimum (°C)",
+          "comfort_max": "Comfort maximum (°C)",
+          "horizon": "Prediction horizon (hours)",
+          "prediction_margin": "Forecast comfort margin (°C)"
+        }
+      }
+    },
+    "error": {
+      "invalid_limits": "Maximum must be at least 0.5 °C above minimum.",
+      "entity_missing": "One or more selected entities cannot be found."
+    },
+    "abort": {
+      "already_configured": "This HVAC entity is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Predictive HVAC limits",
+        "data": {
+          "comfort_min": "Comfort minimum (°C)",
+          "comfort_max": "Comfort maximum (°C)",
+          "horizon": "Prediction horizon (hours)",
+          "prediction_margin": "Forecast comfort margin (°C)"
+        }
+      }
+    },
+    "error": {
+      "invalid_limits": "Maximum must be at least 0.5 °C above minimum."
+    }
+  }
+}
