@@ -14,6 +14,7 @@ CONTROL_DEFAULTS = {
     "control_enabled": False,
     "solar_bypass": False,
     "minimum_off_minutes": 5,
+    "permission_off_delay_minutes": 5,
     "minimum_mode_minutes": 30,
     "apply_target": True,
     "fan_mode": "",

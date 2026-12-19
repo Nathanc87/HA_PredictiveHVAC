@@ -146,6 +146,7 @@ async def ws_settings(hass, connection, msg):
     vol.Required("permission"): str,
     vol.Required("control_enabled"): bool,
     vol.Required("minimum_off_minutes"): vol.All(vol.Coerce(int), vol.Range(min=3, max=60)),
+    vol.Optional("permission_off_delay_minutes"): vol.All(vol.Coerce(int), vol.Range(min=0, max=60)),
     vol.Required("minimum_mode_minutes"): vol.All(vol.Coerce(int), vol.Range(min=5, max=180)),
     vol.Required("apply_target"): bool,
     vol.Required("fan_mode"): str,

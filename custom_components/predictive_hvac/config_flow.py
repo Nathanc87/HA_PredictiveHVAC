@@ -122,6 +122,7 @@ class PredictiveHVACOptionsFlow(config_entries.OptionsFlow):
             vol.Required("control_enabled", default=values["control_enabled"]): selector.BooleanSelector(),
             vol.Required("apply_target", default=values["apply_target"]): selector.BooleanSelector(),
             vol.Required("minimum_off_minutes", default=values["minimum_off_minutes"]): number(3, 60, 1, "min"),
+            vol.Required("permission_off_delay_minutes", default=values["permission_off_delay_minutes"]): number(0, 60, 1, "min"),
             vol.Required("minimum_mode_minutes", default=values["minimum_mode_minutes"]): number(5, 180, 1, "min"),
             vol.Required("adaptive_fan", default=values["adaptive_fan"]): selector.BooleanSelector(),
             vol.Required("fan_low_delta", default=values["fan_low_delta"]): number(0.1, 3, 0.1, "°C"),

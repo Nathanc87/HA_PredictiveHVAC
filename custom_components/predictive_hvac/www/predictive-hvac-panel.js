@@ -285,6 +285,7 @@ class PredictiveHVACPanel extends HTMLElement {
                   <p class="muted">Disable your previous automation that directly controls the AC before enabling. If control is off, learning continues and no AC commands are sent.</p>
                   <div class="settings-grid">
                     <div class="field"><label for="min-off">Minimum off time (min)</label><input type="number" id="min-off" min="3" max="60" step="1" required></div>
+                    <div class="field"><label for="permission-off-delay">Permission loss shutdown delay (min)</label><input type="number" id="permission-off-delay" min="0" max="60" step="1" required></div>
                     <div class="field"><label for="min-mode">Minimum mode hold (min)</label><input type="number" id="min-mode" min="5" max="180" step="1" required></div>
                     <div class="field"><label for="fan-mode">Fan mode</label><select id="fan-mode"></select></div>
                     <div class="field"><label for="swing-mode">Swing mode</label><select id="swing-mode"></select></div>
@@ -554,6 +555,7 @@ class PredictiveHVACPanel extends HTMLElement {
     this.$("enable-control").checked=Boolean(c.control_enabled);
     this.$("apply-target").checked=Boolean(c.apply_target);
     this.$("min-off").value=c.minimum_off_minutes;
+    this.$("permission-off-delay").value=c.permission_off_delay_minutes ?? 5;
     this.$("min-mode").value=c.minimum_mode_minutes;
     this.$("adaptive-fan").checked=Boolean(c.adaptive_fan);
     this.$("adaptive-setpoint").checked=Boolean(c.adaptive_setpoint);
@@ -571,7 +573,7 @@ class PredictiveHVACPanel extends HTMLElement {
       weather_strategy:this.$("weather-strategy").value||"average",outdoor_sensor:this.$("source-outdoor").value,
       climate:this.$("source-climate").value,permission:this.$("source-permission").value,
       control_enabled:this.$("enable-control").checked,apply_target:this.$("apply-target").checked,
-      minimum_off_minutes:Number(this.$("min-off").value),minimum_mode_minutes:Number(this.$("min-mode").value),
+      minimum_off_minutes:Number(this.$("min-off").value),permission_off_delay_minutes:Number(this.$("permission-off-delay").value),minimum_mode_minutes:Number(this.$("min-mode").value),
       fan_mode:this.$("fan-mode").value,swing_mode:this.$("swing-mode").value,
       adaptive_fan:this.$("adaptive-fan").checked,adaptive_setpoint:this.$("adaptive-setpoint").checked,
       fan_low_delta:Number(this.$("fan-low-delta").value),fan_medium_delta:Number(this.$("fan-medium-delta").value),

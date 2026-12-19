@@ -24,6 +24,7 @@ class ClimateController:
         self.lock = asyncio.Lock()
         self.status = "Control disabled — learning only"
         self.last_command = None
+        self.permission_off_since = None
         self.active = False
         self._published = None
         self._reset_actuators()
@@ -59,6 +60,19 @@ class ClimateController:
 
     def _effective_permission(self, settings):
         return "on" if settings["solar_bypass"] else self._permission(settings)
+
+    def _delayed_permission(self, settings):
+        """Allow short solar dips without cycling the air conditioner."""
+        raw = self._effective_permission(settings)
+        if raw != "off":
+            self.permission_off_since = None
+            return raw, None
+        now = monotonic()
+        if self.permission_off_since is None:
+            self.permission_off_since = now
+        remaining = max(0.0, settings["permission_off_delay_minutes"] * 60
+                        - (now - self.permission_off_since))
+        return ("on" if remaining > 0 else "off"), remaining
 
     def _bound(self, settings):
         return self.active and bound_sources(settings) == self.coordinator.sources
@@ -120,7 +134,7 @@ class ClimateController:
                 return
             climate_id = settings["climate"]
             state = self.hass.states.get(climate_id)
-            permission = self._effective_permission(settings)
+            permission, permission_delay_remaining = self._delayed_permission(settings)
             now = dt_util.utcnow().timestamp()
             current = state.state if state else None
             if (not settings["control_enabled"] or permission != "on"
@@ -140,7 +154,9 @@ class ClimateController:
                 recommended=data.get("mode"), preferred=data.get("preferred_mode"), prediction_ready=ready,
                 min_off_minutes=settings["minimum_off_minutes"], min_mode_minutes=settings["minimum_mode_minutes"],
             )
-            self.status = decision.reason
+            self.status = (f"Solar permission off — shutdown in {int(permission_delay_remaining + 0.999)}s"
+                           if permission_delay_remaining is not None and permission_delay_remaining > 0
+                           else decision.reason)
             if not ready:
                 self.desired_setpoint = None
                 self.desired_fan = None
@@ -154,7 +170,9 @@ class ClimateController:
             try:
                 if decision.action == "off":
                     latest = self.settings
-                    if self._bound(latest) and latest["control_enabled"] and self._effective_permission(latest) == "off":
+                    if self._bound(latest) and latest["control_enabled"] and self._effective_permission(latest) == "off"
+                            and self.permission_off_since is not None
+                            and monotonic() - self.permission_off_since >= latest["permission_off_delay_minutes"] * 60:
                         self.last_command = (now, "off")
                         await self._call("set_hvac_mode", climate_id, hvac_mode="off")
                     return
