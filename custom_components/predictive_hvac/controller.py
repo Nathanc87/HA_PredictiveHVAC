@@ -170,9 +170,10 @@ class ClimateController:
             try:
                 if decision.action == "off":
                     latest = self.settings
-                    if self._bound(latest) and latest["control_enabled"] and self._effective_permission(latest) == "off"
+                    if (self._bound(latest) and latest["control_enabled"]
+                            and self._effective_permission(latest) == "off"
                             and self.permission_off_since is not None
-                            and monotonic() - self.permission_off_since >= latest["permission_off_delay_minutes"] * 60:
+                            and monotonic() - self.permission_off_since >= latest["permission_off_delay_minutes"] * 60):
                         self.last_command = (now, "off")
                         await self._call("set_hvac_mode", climate_id, hvac_mode="off")
                     return
