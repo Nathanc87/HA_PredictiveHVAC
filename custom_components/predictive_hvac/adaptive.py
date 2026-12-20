@@ -139,3 +139,38 @@ def quantized_setpoint(desired_c, target_c, trim_c, unit, minimum, maximum, step
         return round(lo + index * increment, 3)
     except (ValueError, TypeError, OverflowError):
         return None
+
+
+def predictive_demand(indoor, target, mode, forecast, comfort_min, comfort_max):
+    """Forecast-aware actuator demand in degrees C.
+
+    The displayed projection assumes HVAC is OFF. Use only the near-term
+    portion to avoid overreacting to the four-hour no-HVAC projection.
+    A forecast adds demand only in the direction of the current HVAC mode.
+    When the room is inside the comfort band, modest preconditioning is allowed
+    before a predicted boundary crossing.
+    """
+    current = directional_demand(indoor, target, mode)
+    if mode not in ("heat", "cool"):
+        return current, 0.0
+    if not forecast:
+        return current, 0.0
+    projected = []
+    for key, weight in (("predicted_1h", 0.65), ("predicted_2h", 0.35)):
+        try:
+            value = float(forecast.get(key))
+            if not isfinite(value) or not -20 <= value <= 65:
+                continue
+        except (ValueError, TypeError, AttributeError):
+            continue
+        if mode == "cool":
+            risk = max(0.0, value - comfort_max)
+            # Only anticipate warming, not a forecast already improving.
+            trend = max(0.0, value - indoor)
+        else:
+            risk = max(0.0, comfort_min - value)
+            trend = max(0.0, indoor - value)
+        projected.append(weight * min(2.0, risk, trend + max(0.0, current)))
+    # Never allow a distant no-HVAC projection to dominate current feedback.
+    boost = min(1.0, sum(projected))
+    return current + boost, boost

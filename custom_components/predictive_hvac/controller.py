@@ -9,7 +9,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 
 from .adaptive import (ADAPTIVE_DEFAULTS, adaptive_setpoint, directional_demand,
-                       fan_tier, quantized_setpoint, smooth_offset, supported_fan)
+                       fan_tier, predictive_demand, quantized_setpoint, smooth_offset, supported_fan)
 from .configuration import bound_sources, configured_settings
 from .control_logic import decide, target_in_native_unit
 from .model import celsius
@@ -47,6 +47,7 @@ class ClimateController:
         self.adaptive_signature = None
         self.desired_fan = None
         self.desired_setpoint = None
+        self.forecast_boost = 0.0
 
     @property
     def settings(self):
@@ -140,6 +141,7 @@ class ClimateController:
             "actual_fan_mode": attrs.get("fan_mode"),
             "desired_ac_setpoint": self.desired_setpoint,
             "desired_fan_mode": self.desired_fan,
+            "forecast_cooling_heating_boost": round(self.forecast_boost, 2),
             "ac_temperature_offset": round(self.offset, 2) if self.offset is not None else None,
         }
 
@@ -257,10 +259,13 @@ class ClimateController:
         target = (settings["comfort_min"] + settings["comfort_max"]) / 2
         now = monotonic()
         interval = settings["adaptive_interval_minutes"] * 60
+        demand, self.forecast_boost = predictive_demand(
+            indoor, target, mode, self.coordinator.data or {},
+            settings["comfort_min"], settings["comfort_max"]
+        )
 
         if settings["adaptive_fan"]:
             thresholds = tuple(settings[key] for key in ("fan_low_delta", "fan_medium_delta", "fan_high_delta"))
-            demand = directional_demand(indoor, target, mode)
             self.fan_level = fan_tier(demand, thresholds, self.fan_level)
             self.desired_fan = supported_fan(self.fan_level, attrs.get("fan_modes", []), settings["fan_mode"])
         else:
@@ -277,6 +282,10 @@ class ClimateController:
                 self.offset_at = now
                 desired_c = adaptive_setpoint(indoor, target, self.offset, settings["setpoint_gain"],
                                               settings["setpoint_max_trim"])
+                # Anticipate near-term warming/cooling without ignoring the
+                # room thermostat or exceeding the configured trim.
+                correction = min(1.0, self.forecast_boost * 0.75)
+                desired_c += (-correction if mode == "cool" else correction)
                 value = quantized_setpoint(desired_c, target, settings["setpoint_max_trim"], self._unit,
                                            attrs.get("min_temp"), attrs.get("max_temp"), attrs.get("target_temp_step"),
                                            self.last_adaptive_target)
