@@ -560,7 +560,7 @@ class PredictiveHVACPanel extends HTMLElement {
     this._options("source-climate",list(([id])=>id.startsWith("climate.")),c.climate);
     this._options("source-permission",list(([id])=>/^(binary_sensor|input_boolean|switch)\./.test(id) && !id.startsWith("switch.predictive_hvac_")),c.permission,"Not configured");
     this.$("permission-type").value=c.permission_type||"binary";
-    this._options("power-sensor",Object.keys(this._hass?.states||{}).filter(id=>id.startsWith("sensor.") && ["W","kW"].includes(this._hass.states[id].attributes.unit_of_measurement)).map(id=>[id,this._entityName(id)+" · "+id]),c.power_sensor,"Not configured");
+
     this.$("power-on-w").value=c.power_on_w ?? 1000;
     this.$("power-off-w").value=c.power_off_w ?? 100;
     this.$("power-on-min").value=c.power_on_minutes ?? 5;
@@ -579,6 +579,19 @@ class PredictiveHVACPanel extends HTMLElement {
     this.$("setpoint-gain").value=c.setpoint_gain ?? .75;
     this.$("setpoint-trim").value=c.setpoint_max_trim ?? 4;
     this.$("adaptive-interval").value=c.adaptive_interval_minutes ?? 3;
+    // Populate the optional power selector last: it must never prevent the
+    // existing timers, fan and setpoint settings from being displayed.
+    try {
+      const powerChoices=Object.entries(this._hass?.states||{})
+        .filter(([id,state])=>id.startsWith("sensor.") &&
+          ["W","kW"].includes(state?.attributes?.unit_of_measurement))
+        .map(([id])=>[id,this._entityName(id)+" · "+id])
+        .sort((a,b)=>a[1].localeCompare(b[1]));
+      this._options("power-sensor",powerChoices,c.power_sensor,"Not configured");
+    } catch(error) {
+      console.error("Predictive HVAC power sensor selector:",error);
+      this._options("power-sensor",[],c.power_sensor,"Not configured");
+    }
   }
   async _saveConfiguration() {
     if(this._busy||!this._entry) return;
