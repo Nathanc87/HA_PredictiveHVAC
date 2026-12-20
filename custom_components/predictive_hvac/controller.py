@@ -186,7 +186,7 @@ class ClimateController:
             now = dt_util.utcnow().timestamp()
             current = state.state if state else None
             if (not settings["control_enabled"] or permission != "on"
-                    or current not in ("heat", "cool")):
+                    or current not in ("heat", "cool", "auto")):
                 self._reset_actuators()
             elapsed = max(0, now - state.last_changed.timestamp()) if state else 0
             supported = state.attributes.get("hvac_modes", []) if state else []
@@ -229,15 +229,52 @@ class ClimateController:
                     self.last_command = (now, decision.action)
                     await self._call("set_hvac_mode", climate_id, hvac_mode=decision.mode)
                     self._reset_actuators()
-                # The actual AC must confirm heat/cool before any secondary
-                # control. A delayed state report is handled by the next tick.
-                if not ready or decision.mode not in ("heat", "cool"):
+                # Wait for the AC to confirm the selected mode before
+                # applying a thermostat/fan command.
+                if not ready or decision.mode not in ("heat", "cool", "auto"):
                     return
                 if self._can_apply(climate_id, decision.mode, settings):
-                    await self._async_actuate(climate_id, decision.mode, settings, valid_indoor)
+                    if decision.mode == "auto":
+                        await self._async_auto_comfort(climate_id, settings)
+                    else:
+                        await self._async_actuate(climate_id, decision.mode, settings, valid_indoor)
             except (TimeoutError, HomeAssistantError, ValueError) as err:
                 self.status = f"Climate command failed: {str(err)[:180]}"
                 _LOGGER.warning("HVAC control: %s", err)
+
+    async def _async_auto_comfort(self, climate_id, settings):
+        """In stable comfort, hold Auto at the AC's own sensed temperature.
+
+        Never change setpoint when AC temperature is unavailable. This
+        prevents stale values or unsupported climate attributes causing
+        arbitrary setpoint commands.
+        """
+        state = self.hass.states.get(climate_id)
+        if state is None or state.state != "auto":
+            return
+        attrs = state.attributes
+        sensed = celsius(attrs.get("current_temperature"), self._unit)
+        if sensed is None:
+            self.desired_setpoint = None
+            self.desired_fan = None
+            self.status = "Auto comfort — waiting for AC temperature"
+            return
+        value = target_in_native_unit(
+            sensed, self._unit, attrs.get("min_temp"),
+            attrs.get("max_temp"), attrs.get("target_temp_step")
+        )
+        self.desired_setpoint = celsius(value, self._unit) if value is not None else None
+        self.desired_fan = None
+        self.forecast_boost = 0.0
+        if value is None or "temperature" not in attrs:
+            return
+        now = monotonic()
+        interval = settings["adaptive_interval_minutes"] * 60
+        if (attrs.get("temperature") != value
+                and (self.last_setpoint_at is None or now - self.last_setpoint_at >= interval)
+                and self._can_apply(climate_id, "auto", settings)):
+            self.last_setpoint_at = now
+            await self._call("set_temperature", climate_id, temperature=value)
 
     async def _async_actuate(self, climate_id, mode, settings, indoor):
         """Calculate and update secondary controls, but never change power/mode."""

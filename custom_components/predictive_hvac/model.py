@@ -220,21 +220,10 @@ def predict(samples: list[Sample], indoor: float | None, outdoor: float | None,
         mode, reason = "cool", "Projected indoor temperature above comfort range"
     else:
         mode, reason = "idle", "Indoor temperature and available projection within comfort tolerance"
-    # Solar automation may still want to run in idle; choose the least disruptive direction.
-    if mode != "idle":
-        preferred = mode
-    elif abs(heat_risk - cool_risk) >= 0.05:
-        preferred = "heat" if heat_risk > cool_risk else "cool"
-    elif predictions and abs(predictions[horizon * 4 - 1] - indoor) >= 0.15:
-        preferred = "cool" if predictions[horizon * 4 - 1] > indoor else "heat"
-    elif abs(indoor - target) >= 0.2:
-        preferred = "heat" if indoor < target else "cool"
-    elif ac_mode in ("heat", "cool"):
-        preferred = ac_mode
-    elif outdoor is not None and abs(outdoor - indoor) >= 0.5:
-        preferred = "heat" if outdoor < indoor else "cool"
-    else:
-        preferred = "heat" if indoor < target else "cool"
+    # Idle means no heating/cooling demand: use the AC's Auto mode.
+    # When active correction is needed, the preferred mode must agree with
+    # the actual recommendation rather than temperature midpoint heuristics.
+    preferred = "auto" if mode == "idle" else mode
     if outdoor is None:
         reason += "; outdoor data unavailable, indoor-only decision"
     result.update(mode=mode, preferred_mode=preferred, reason=reason)

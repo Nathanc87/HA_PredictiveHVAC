@@ -30,26 +30,28 @@ def decide(*, enabled, permission, current, supported, elapsed, recommended, pre
         if "off" not in supported:
             return Decision(None, None, "AC does not advertise off mode")
         return Decision("off", "off", "Permission off — stop AC")
-    if not prediction_ready or preferred not in ("heat", "cool"):
+    if not prediction_ready or preferred not in ("heat", "cool", "auto"):
         return Decision(None, None, "Waiting for a valid recommendation")
+    # Auto is used only for stable comfort and only if the AC advertises it.
+    # A device without Auto keeps its existing Heat/Cool mode in idle.
+    wanted = ("auto" if recommended == "idle" and "auto" in supported
+              else recommended if recommended in ("heat", "cool") else preferred)
+    if wanted == "auto" and "auto" not in supported:
+        wanted = current if current in ("heat", "cool") else None
     if current == "off":
         if elapsed < min_off_minutes * 60:
             return Decision(None, None, "Minimum off time — waiting")
-        if preferred not in supported:
+        if wanted not in supported:
             return Decision(None, None, "Recommended HVAC mode unsupported")
-        return Decision("start", preferred, "Permission on — start AC")
-    # The permission is authoritative for power, while predictive idle leaves
-    # the AC operating in its current heat/cool mode.
-    if current in ("heat", "cool"):
-        if recommended not in ("heat", "cool") or recommended == current:
-            return Decision(None, current, "Permission on — maintaining mode")
-        if elapsed < min_mode_minutes * 60:
-            return Decision(None, current, "Minimum mode hold — maintaining mode")
-        wanted = recommended
-    else:
-        wanted = preferred
-    if wanted not in supported:
-        return Decision(None, None, "Recommended HVAC mode unsupported")
+        return Decision("start", wanted, "Permission on — start AC")
+    if recommended == "idle" and "auto" not in supported and current in ("heat", "cool"):
+        return Decision(None, current, "Comfort stable — Auto unsupported, maintaining mode")
+    if wanted is None or wanted not in supported:
+        return Decision(None, current, "Recommended HVAC mode unsupported")
+    if current == wanted:
+        return Decision(None, current, "Permission on — maintaining mode")
+    if elapsed < min_mode_minutes * 60:
+        return Decision(None, current, "Minimum mode hold — maintaining mode")
     return Decision("change", wanted, "Permission on — select predictive mode")
 
 
