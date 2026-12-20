@@ -14,5 +14,5 @@
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/Nathanc87/HA_PredictiveHVAC/issues",
   "requirements": [],
-  "version": "0.8.0"
+  "version": "0.8.1"
 }

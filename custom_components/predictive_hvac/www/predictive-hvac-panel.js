@@ -560,7 +560,7 @@ class PredictiveHVACPanel extends HTMLElement {
     this._options("source-climate",list(([id])=>id.startsWith("climate.")),c.climate);
     this._options("source-permission",list(([id])=>/^(binary_sensor|input_boolean|switch)\./.test(id) && !id.startsWith("switch.predictive_hvac_")),c.permission,"Not configured");
     this.$("permission-type").value=c.permission_type||"binary";
-    this._fillSelect("power-sensor",Object.keys(this._hass?.states||{}).filter(id=>id.startsWith("sensor.") && ["W","kW"].includes(this._hass.states[id].attributes.unit_of_measurement)).map(id=>[id,this._entityName(id)+" · "+id]),c.power_sensor,"Not configured");
+    this._options("power-sensor",Object.keys(this._hass?.states||{}).filter(id=>id.startsWith("sensor.") && ["W","kW"].includes(this._hass.states[id].attributes.unit_of_measurement)).map(id=>[id,this._entityName(id)+" · "+id]),c.power_sensor,"Not configured");
     this.$("power-on-w").value=c.power_on_w ?? 1000;
     this.$("power-off-w").value=c.power_off_w ?? 100;
     this.$("power-on-min").value=c.power_on_minutes ?? 5;
