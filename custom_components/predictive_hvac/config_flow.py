@@ -91,6 +91,7 @@ class PredictiveHVACOptionsFlow(config_entries.OptionsFlow):
             data = {**current, **user_input}
             # Empty optional selector means the permission is not configured.
             data["permission"] = user_input.get("permission") or ""
+            data["power_sensor"] = user_input.get("power_sensor") or ""
             data["outdoor_sensor"] = user_input.get("outdoor_sensor") or ""
             if source_reconfigured(current, data):
                 data["control_enabled"] = False
@@ -106,6 +107,7 @@ class PredictiveHVACOptionsFlow(config_entries.OptionsFlow):
             else:
                 return self.async_create_entry(title="", data={
                     **self.config_entry.options, **user_input, "permission": data["permission"],
+                    "power_sensor": data["power_sensor"],
                     "outdoor_sensor": data["outdoor_sensor"],
                     "control_enabled": data["control_enabled"], "fan_mode": data["fan_mode"],
                     "swing_mode": data["swing_mode"],
@@ -119,6 +121,17 @@ class PredictiveHVACOptionsFlow(config_entries.OptionsFlow):
             **source_schema(values), **limits_schema(values),
             permission_field: selector.EntitySelector(selector.EntitySelectorConfig(
                 domain=["binary_sensor", "input_boolean", "switch"])),
+            vol.Required("permission_type", default=values["permission_type"]):
+                selector.SelectSelector(selector.SelectSelectorConfig(options=[
+                    {"value": "binary", "label": "Binary permission"},
+                    {"value": "power", "label": "Solar export power"},
+                ])),
+            vol.Optional("power_sensor", description={"suggested_value": values["power_sensor"]}):
+                selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
+            vol.Required("power_on_w", default=values["power_on_w"]): number(-20000, 20000, 50, "W"),
+            vol.Required("power_off_w", default=values["power_off_w"]): number(-20000, 20000, 50, "W"),
+            vol.Required("power_on_minutes", default=values["power_on_minutes"]): number(0, 60, 1, "min"),
+            vol.Required("power_off_minutes", default=values["power_off_minutes"]): number(0, 60, 1, "min"),
             vol.Required("control_enabled", default=values["control_enabled"]): selector.BooleanSelector(),
             vol.Required("apply_target", default=values["apply_target"]): selector.BooleanSelector(),
             vol.Required("minimum_off_minutes", default=values["minimum_off_minutes"]): number(3, 60, 1, "min"),

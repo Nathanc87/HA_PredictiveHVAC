@@ -277,6 +277,14 @@ class PredictiveHVACPanel extends HTMLElement {
                   <div class="source"><label for="source-outdoor">Outdoor temperature sensor</label><select id="source-outdoor"></select>
                     <p class="muted">Optional. Uses your local sensor first; weather temperature is used if the sensor is unavailable.</p></div>
                   <div class="source"><label for="source-climate">Climate</label><select id="source-climate" required></select></div>
+                  <div class="source"><label for="permission-type">Permission source</label><select id="permission-type"><option value="binary">Binary sensor / switch</option><option value="power">Solar export power sensor</option></select></div>
+                  <div class="source"><label for="power-sensor">Solar export power (positive = exporting)</label><select id="power-sensor"></select>
+                    <div class="settings-grid">
+                      <div class="field"><label for="power-on-w">Turn ON at or above (W)</label><input type="number" id="power-on-w" step="50" required></div>
+                      <div class="field"><label for="power-on-min">ON threshold duration (min)</label><input type="number" id="power-on-min" min="0" max="60" required></div>
+                      <div class="field"><label for="power-off-w">Turn OFF at or below (W)</label><input type="number" id="power-off-w" step="50" required></div>
+                      <div class="field"><label for="power-off-min">OFF threshold duration (min)</label><input type="number" id="power-off-min" min="0" max="60" required></div>
+                    </div></div>
                   <div class="source"><label for="source-permission">External run permission</label><select id="source-permission"></select>
                     <p class="muted">ON permits the AC to run. OFF stops it. Unavailable permission pauses control.</p></div>
                   <div class="source"><span class="label">Recommended mode sensor</span><code id="source-mode">—</code></div>
@@ -551,6 +559,12 @@ class PredictiveHVACPanel extends HTMLElement {
     this._options("source-outdoor",list(([id,state])=>id.startsWith("sensor.") && (state.attributes.device_class==="temperature" || ["°C","°F","K","C","F","°K"].includes(state.attributes.unit_of_measurement)) && !id.startsWith("sensor.predictive_hvac_")),c.outdoor_sensor,"Use weather temperature");
     this._options("source-climate",list(([id])=>id.startsWith("climate.")),c.climate);
     this._options("source-permission",list(([id])=>/^(binary_sensor|input_boolean|switch)\./.test(id) && !id.startsWith("switch.predictive_hvac_")),c.permission,"Not configured");
+    this.$("permission-type").value=c.permission_type||"binary";
+    this._fillSelect("power-sensor",Object.keys(this._hass?.states||{}).filter(id=>id.startsWith("sensor.") && ["W","kW"].includes(this._hass.states[id].attributes.unit_of_measurement)).map(id=>[id,this._entityName(id)+" · "+id]),c.power_sensor,"Not configured");
+    this.$("power-on-w").value=c.power_on_w ?? 1000;
+    this.$("power-off-w").value=c.power_off_w ?? 100;
+    this.$("power-on-min").value=c.power_on_minutes ?? 5;
+    this.$("power-off-min").value=c.power_off_minutes ?? 5;
     this._fillClimateChoices(c.fan_mode,c.swing_mode);
     this.$("enable-control").checked=Boolean(c.control_enabled);
     this.$("apply-target").checked=Boolean(c.apply_target);
@@ -572,6 +586,9 @@ class PredictiveHVACPanel extends HTMLElement {
       indoor:this.$("source-indoor").value,weather_entities:[...(this._weatherIds||[])],
       weather_strategy:this.$("weather-strategy").value||"average",outdoor_sensor:this.$("source-outdoor").value,
       climate:this.$("source-climate").value,permission:this.$("source-permission").value,
+      permission_type:this.$("permission-type").value,power_sensor:this.$("power-sensor").value,
+      power_on_w:Number(this.$("power-on-w").value),power_off_w:Number(this.$("power-off-w").value),
+      power_on_minutes:Number(this.$("power-on-min").value),power_off_minutes:Number(this.$("power-off-min").value),
       control_enabled:this.$("enable-control").checked,apply_target:this.$("apply-target").checked,
       minimum_off_minutes:Number(this.$("min-off").value),permission_off_delay_minutes:Number(this.$("permission-off-delay").value),minimum_mode_minutes:Number(this.$("min-mode").value),
       fan_mode:this.$("fan-mode").value,swing_mode:this.$("swing-mode").value,
@@ -586,7 +603,7 @@ class PredictiveHVACPanel extends HTMLElement {
     if(values.outdoor_sensor && values.outdoor_sensor===values.indoor) {
       this._status("configuration-status","Indoor and outdoor temperature sensors must be different.",true);return;
     }
-    if(values.control_enabled && !values.permission) {
+    if(values.control_enabled && values.permission_type==="binary" && !values.permission) {
       this._status("configuration-status","Select a run permission entity before enabling control.",true);return;
     }
     if(values.fan_medium_delta-values.fan_low_delta<.2-1e-9 || values.fan_high_delta-values.fan_medium_delta<.2-1e-9) {
@@ -619,7 +636,7 @@ class PredictiveHVACPanel extends HTMLElement {
     finally{this._busy=false;this._setBusy(false);}
   }
   _setBusy(value) {
-    for (const id of ["save-settings","reset-settings","import-csv","export-csv","entry-select","comfort-min","comfort-max","horizon","margin","save-configuration","reset-configuration","source-indoor","source-weather","add-weather","weather-strategy","source-outdoor","source-climate","source-permission","enable-control","apply-target","min-off","min-mode","fan-mode","swing-mode","adaptive-fan","adaptive-setpoint","fan-low-delta","fan-medium-delta","fan-high-delta","setpoint-gain","setpoint-trim","adaptive-interval"])
+    for (const id of ["save-settings","reset-settings","import-csv","export-csv","entry-select","comfort-min","comfort-max","horizon","margin","save-configuration","reset-configuration","source-indoor","source-weather","add-weather","weather-strategy","source-outdoor","source-climate","source-permission","permission-type","power-sensor","power-on-w","power-off-w","power-on-min","power-off-min","enable-control","apply-target","min-off","min-mode","fan-mode","swing-mode","adaptive-fan","adaptive-setpoint","fan-low-delta","fan-medium-delta","fan-high-delta","setpoint-gain","setpoint-trim","adaptive-interval"])
       this.$(id).disabled = value;
     if (this._weatherIds) this._renderWeatherChoices();
   }

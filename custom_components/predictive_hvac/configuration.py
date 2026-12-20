@@ -11,6 +11,12 @@ MAX_WEATHER_SOURCES = 10
 SOURCE_KEYS = ("indoor", "weather_entities", "weather_strategy", "outdoor_sensor", "climate")
 CONTROL_DEFAULTS = {
     "permission": "",
+    "permission_type": "binary",
+    "power_sensor": "",
+    "power_on_w": 1000,
+    "power_off_w": 100,
+    "power_on_minutes": 5,
+    "power_off_minutes": 5,
     "control_enabled": False,
     "solar_bypass": False,
     "minimum_off_minutes": 5,
@@ -51,14 +57,15 @@ def configured_settings(entry):
 
 
 def bound_sources(settings):
-    return {**normalize_sources(settings), "permission": settings.get("permission", "")}
+    return {**normalize_sources(settings), "permission": settings.get("permission", ""),
+            "power_sensor": settings.get("power_sensor", "")}
 
 
 def source_entities(settings):
     """Flatten the weather list for HA's event subscriptions."""
     bound = bound_sources(settings)
     sources = {}
-    for key in ("indoor", "outdoor_sensor", "climate", "permission"):
+    for key in ("indoor", "outdoor_sensor", "climate", "permission", "power_sensor"):
         if bound[key]:
             sources[bound[key]] = key
     sources.update({entity: "weather" for entity in bound["weather_entities"]})

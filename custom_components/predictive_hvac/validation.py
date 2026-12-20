@@ -38,6 +38,23 @@ def validate_sources(hass, entry, values):
 def validate_control(hass, values):
     if not valid_adaptive_options(values):
         return "invalid_adaptive", "Fan thresholds must increase by at least 0.2 °C; check the adaptation limits"
+    kind = values.get("permission_type", "binary")
+    if kind not in ("binary", "power"):
+        return "invalid_permission", "Choose binary or solar export power permission"
+    if kind == "power":
+        sensor = values.get("power_sensor", "")
+        state = hass.states.get(sensor)
+        if not sensor.startswith("sensor.") or state is None:
+            return "invalid_permission", "Select an existing solar export power sensor"
+        registered = er.async_get(hass).async_get(sensor)
+        if registered and registered.platform == DOMAIN:
+            return "invalid_permission", "Power permission must use an external sensor"
+        if state.attributes.get("unit_of_measurement") not in ("W", "kW"):
+            return "invalid_permission", "Power sensor must report W or kW"
+        if float(values["power_on_w"]) <= float(values["power_off_w"]):
+            return "invalid_permission", "ON threshold must exceed OFF threshold"
+        if any(not 0 <= float(values[key]) <= 60 for key in ("power_on_minutes", "power_off_minutes")):
+            return "invalid_permission", "Power timers must be 0–60 minutes"
     permission = values.get("permission", "")
     if permission:
         if not permission.startswith(("binary_sensor.", "input_boolean.", "switch.")) or hass.states.get(permission) is None:
@@ -46,8 +63,8 @@ def validate_control(hass, values):
         if registered and registered.platform == DOMAIN:
             return "invalid_permission", "Use an external permission entity, not a Predictive HVAC entity"
     if values.get("control_enabled"):
-        if not permission:
-            return "invalid_permission", "A permission entity is required before enabling control"
+        if kind == "binary" and not permission:
+            return "invalid_permission", "A binary permission entity is required before enabling control"
         climate = hass.states.get(values["climate"])
         modes = climate.attributes.get("hvac_modes", []) if climate else []
         if not all(mode in modes for mode in ("off", "heat", "cool")):

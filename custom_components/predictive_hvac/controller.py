@@ -25,6 +25,10 @@ class ClimateController:
         self.status = "Control disabled — learning only"
         self.last_command = None
         self.permission_off_since = None
+        self.power_gate = False
+        self.power_pending = None
+        self.power_pending_since = None
+        self.power_gate_signature = None
         self.active = False
         self._published = None
         self._reset_actuators()
@@ -53,20 +57,61 @@ class ClimateController:
         return self.hass.config.units.temperature_unit
 
     def _permission(self, settings):
-        if not settings["permission"]:
+        """Power export permission with independent ON/OFF dwell and hysteresis."""
+        if settings["permission_type"] != "power":
+            if not settings["permission"]:
+                return "unknown"
+            state = self.hass.states.get(settings["permission"])
+            return state.state if state else "unknown"
+        signature = tuple(settings[key] for key in (
+            "power_sensor", "power_on_w", "power_off_w",
+            "power_on_minutes", "power_off_minutes"))
+        if signature != self.power_gate_signature:
+            self.power_gate_signature = signature
+            self.power_gate = False
+            self.power_pending = None
+            self.power_pending_since = None
+        entity = self.hass.states.get(settings["power_sensor"])
+        try:
+            watts = float(entity.state)
+            if not -float("inf") < watts < float("inf"):
+                raise ValueError("Nonfinite power")
+            if entity.attributes.get("unit_of_measurement") == "kW":
+                watts *= 1000
+        except (AttributeError, TypeError, ValueError):
+            self.power_pending = None
+            self.power_pending_since = None
             return "unknown"
-        state = self.hass.states.get(settings["permission"])
-        return state.state if state else "unknown"
+        # Export is positive. Between the thresholds, retain the current gate.
+        desired = (watts >= settings["power_on_w"] if not self.power_gate
+                   else watts > settings["power_off_w"])
+        now = monotonic()
+        if desired == self.power_gate:
+            self.power_pending = None
+            self.power_pending_since = None
+        else:
+            if self.power_pending != desired:
+                self.power_pending = desired
+                self.power_pending_since = now
+            dwell = (settings["power_on_minutes"] if desired
+                     else settings["power_off_minutes"]) * 60
+            if now - self.power_pending_since >= dwell:
+                self.power_gate = desired
+                self.power_pending = None
+                self.power_pending_since = None
+        return "on" if self.power_gate else "off"
 
     def _effective_permission(self, settings):
         return "on" if settings["solar_bypass"] else self._permission(settings)
 
     def _delayed_permission(self, settings):
-        """Allow short solar dips without cycling the air conditioner."""
+        """Binary mode uses the legacy OFF delay; power mode has its own dwell."""
         raw = self._effective_permission(settings)
         if raw != "off":
             self.permission_off_since = None
             return raw, None
+        if settings["permission_type"] == "power":
+            return "off", None
         now = monotonic()
         if self.permission_off_since is None:
             self.permission_off_since = now
@@ -86,6 +131,7 @@ class ClimateController:
             "permission_state": self._permission(settings),
             "effective_permission": self._effective_permission(settings),
             "solar_bypass": settings["solar_bypass"],
+            "permission_type": settings["permission_type"],
             "control_status": self.status,
             "adaptive_fan": settings["adaptive_fan"],
             "adaptive_setpoint": settings["adaptive_setpoint"],
@@ -104,7 +150,7 @@ class ClimateController:
     def _can_run(self, climate_id):
         settings = self.settings
         return (self._bound(settings) and settings["control_enabled"]
-                and settings["climate"] == climate_id and self._effective_permission(settings) == "on")
+                and settings["climate"] == climate_id and self._delayed_permission(settings)[0] == "on")
 
     def _can_apply(self, climate_id, mode, settings):
         fresh = self.hass.states.get(climate_id)
@@ -171,9 +217,7 @@ class ClimateController:
                 if decision.action == "off":
                     latest = self.settings
                     if (self._bound(latest) and latest["control_enabled"]
-                            and self._effective_permission(latest) == "off"
-                            and self.permission_off_since is not None
-                            and monotonic() - self.permission_off_since >= latest["permission_off_delay_minutes"] * 60):
+                            and self._delayed_permission(latest)[0] == "off"):
                         self.last_command = (now, "off")
                         await self._call("set_hvac_mode", climate_id, hvac_mode="off")
                     return
