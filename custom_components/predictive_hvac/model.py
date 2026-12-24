@@ -211,19 +211,24 @@ def predict(samples: list[Sample], indoor: float | None, outdoor: float | None,
     result["heat_score"] = round(min(10, heat_risk * 4), 1)
     result["cool_score"] = round(min(10, cool_risk * 4), 1)
     if indoor < low:
-        mode, reason = "heat", "Indoor temperature below comfort minimum"
+        if cool_risk > margin and indoor >= low - 1.0:
+            mode, reason = "idle", "Mildly below comfort but forecast warming above range — avoid heating"
+        else:
+            mode, reason = "heat", "Indoor temperature below comfort minimum"
     elif indoor > high:
         mode, reason = "cool", "Indoor temperature above comfort maximum"
-    elif heat_risk > margin and heat_risk >= cool_risk:
+    elif heat_risk > margin and heat_risk >= cool_risk and cool_risk <= margin:
         mode, reason = "heat", "Projected indoor temperature below comfort range"
     elif cool_risk > margin:
         mode, reason = "cool", "Projected indoor temperature above comfort range"
     else:
         mode, reason = "idle", "Indoor temperature and available projection within comfort tolerance"
-    # Idle means no heating/cooling demand: use the AC's Auto mode.
+    if mode == "idle" and heat_risk > margin and cool_risk > margin:
+        reason = "Forecast crosses both comfort limits — neutral automatic operation"
+    # Idle means no heating/cooling demand: use combined heating/cooling mode.
     # When active correction is needed, the preferred mode must agree with
     # the actual recommendation rather than temperature midpoint heuristics.
-    preferred = "auto" if mode == "idle" else mode
+    preferred = "heat_cool" if mode == "idle" else mode
     if outdoor is None:
         reason += "; outdoor data unavailable, indoor-only decision"
     result.update(mode=mode, preferred_mode=preferred, reason=reason)

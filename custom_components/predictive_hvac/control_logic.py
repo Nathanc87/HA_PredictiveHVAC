@@ -30,22 +30,23 @@ def decide(*, enabled, permission, current, supported, elapsed, recommended, pre
         if "off" not in supported:
             return Decision(None, None, "AC does not advertise off mode")
         return Decision("off", "off", "Permission off — stop AC")
-    if not prediction_ready or preferred not in ("heat", "cool", "auto"):
+    if not prediction_ready or preferred not in ("heat", "cool", "heat_cool", "auto"):
         return Decision(None, None, "Waiting for a valid recommendation")
-    # Auto is used only for stable comfort and only if the AC advertises it.
-    # A device without Auto keeps its existing Heat/Cool mode in idle.
-    wanted = ("auto" if recommended == "idle" and "auto" in supported
-              else recommended if recommended in ("heat", "cool") else preferred)
-    if wanted == "auto" and "auto" not in supported:
-        wanted = current if current in ("heat", "cool") else None
+    # Home Assistant's standard combined heating/cooling mode is heat_cool.
+    # Only select a mode actually advertised by the climate entity.
+    neutral = next((m for m in ("heat_cool", "auto") if m in supported), None)
+    if recommended == "idle":
+        wanted = neutral or (current if current in ("heat", "cool") else None)
+    else:
+        wanted = recommended
     if current == "off":
         if elapsed < min_off_minutes * 60:
             return Decision(None, None, "Minimum off time — waiting")
         if wanted not in supported:
             return Decision(None, None, "Recommended HVAC mode unsupported")
         return Decision("start", wanted, "Permission on — start AC")
-    if recommended == "idle" and "auto" not in supported and current in ("heat", "cool"):
-        return Decision(None, current, "Comfort stable — Auto unsupported, maintaining mode")
+    if recommended == "idle" and neutral is None and current in ("heat", "cool"):
+        return Decision(None, current, "Comfort stable — combined mode unsupported, maintaining mode")
     if wanted is None or wanted not in supported:
         return Decision(None, current, "Recommended HVAC mode unsupported")
     if current == wanted:

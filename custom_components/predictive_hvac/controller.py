@@ -186,7 +186,7 @@ class ClimateController:
             now = dt_util.utcnow().timestamp()
             current = state.state if state else None
             if (not settings["control_enabled"] or permission != "on"
-                    or current not in ("heat", "cool", "auto")):
+                    or current not in ("heat", "cool", "auto", "heat_cool")):
                 self._reset_actuators()
             elapsed = max(0, now - state.last_changed.timestamp()) if state else 0
             supported = state.attributes.get("hvac_modes", []) if state else []
@@ -231,10 +231,10 @@ class ClimateController:
                     self._reset_actuators()
                 # Wait for the AC to confirm the selected mode before
                 # applying a thermostat/fan command.
-                if not ready or decision.mode not in ("heat", "cool", "auto"):
+                if not ready or decision.mode not in ("heat", "cool", "auto", "heat_cool"):
                     return
                 if self._can_apply(climate_id, decision.mode, settings):
-                    if decision.mode == "auto":
+                    if decision.mode in ("auto", "heat_cool"):
                         await self._async_auto_comfort(climate_id, settings)
                     else:
                         await self._async_actuate(climate_id, decision.mode, settings, valid_indoor)
@@ -250,7 +250,7 @@ class ClimateController:
         arbitrary setpoint commands.
         """
         state = self.hass.states.get(climate_id)
-        if state is None or state.state != "auto":
+        if state is None or state.state not in ("auto", "heat_cool"):
             return
         attrs = state.attributes
         sensed = celsius(attrs.get("current_temperature"), self._unit)
@@ -266,15 +266,42 @@ class ClimateController:
         self.desired_setpoint = celsius(value, self._unit) if value is not None else None
         self.desired_fan = None
         self.forecast_boost = 0.0
-        if value is None or "temperature" not in attrs:
+        if value is None:
             return
+        # Some heat_cool devices use two temperature bounds rather than a
+        # single temperature. Preserve their existing band width around the
+        # sensed AC temperature when this is the only supported interface.
+        dual = (state.state == "heat_cool" and "temperature" not in attrs
+                and attrs.get("target_temp_low") is not None
+                and attrs.get("target_temp_high") is not None)
+        if "temperature" not in attrs and not dual:
+            return
+        if dual:
+            lower = float(attrs["target_temp_low"])
+            upper = float(attrs["target_temp_high"])
+            if upper < lower:
+                return
+            half = (upper - lower) / 2
+            low_target = target_in_native_unit(sensed - half, self._unit,
+                attrs.get("min_temp"), attrs.get("max_temp"), attrs.get("target_temp_step"))
+            high_target = target_in_native_unit(sensed + half, self._unit,
+                attrs.get("min_temp"), attrs.get("max_temp"), attrs.get("target_temp_step"))
+            if low_target is None or high_target is None:
+                return
         now = monotonic()
         interval = settings["adaptive_interval_minutes"] * 60
-        if (attrs.get("temperature") != value
+        needs_update = ((attrs.get("target_temp_low") != low_target or
+                         attrs.get("target_temp_high") != high_target) if dual
+                        else attrs.get("temperature") != value)
+        if (needs_update
                 and (self.last_setpoint_at is None or now - self.last_setpoint_at >= interval)
-                and self._can_apply(climate_id, "auto", settings)):
+                and self._can_apply(climate_id, state.state, settings)):
             self.last_setpoint_at = now
-            await self._call("set_temperature", climate_id, temperature=value)
+            if dual:
+                await self._call("set_temperature", climate_id,
+                                 target_temp_low=low_target, target_temp_high=high_target)
+            else:
+                await self._call("set_temperature", climate_id, temperature=value)
 
     async def _async_actuate(self, climate_id, mode, settings, indoor):
         """Calculate and update secondary controls, but never change power/mode."""
