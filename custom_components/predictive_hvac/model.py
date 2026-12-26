@@ -210,9 +210,23 @@ def predict(samples: list[Sample], indoor: float | None, outdoor: float | None,
     # Scores are normalized degree-of-discomfort indicators, not probabilities.
     result["heat_score"] = round(min(10, heat_risk * 4), 1)
     result["cool_score"] = round(min(10, cool_risk * 4), 1)
+    # Avoid morning heating when passive warming is already expected.
+    # The no-HVAC forecast is the primary evidence. A warm upcoming outdoor
+    # forecast reinforces it, but cannot alone override a cooling indoor trend.
+    future = predictions[:max(1, horizon * 4)]
+    future_peak = max(future) if future else indoor
+    warming = future_peak >= indoor + 0.3
+    warming_to_comfort = future_peak >= low - margin
+    near_comfort = indoor >= low - 1.5
     if indoor < low:
-        if cool_risk > margin and indoor >= low - 1.0:
-            mode, reason = "idle", "Mildly below comfort but forecast warming above range — avoid heating"
+        if near_comfort and warming and (
+            warming_to_comfort or
+            (forecast.get("high_today") is not None
+             and forecast["high_today"] >= high + 1.0)
+        ):
+            mode, reason = "idle", "Passive warming forecast — avoid heating before daytime warming"
+        elif cool_risk > margin and indoor >= low - 1.0:
+            mode, reason = "idle", "Forecast warming above comfort — avoid heating"
         else:
             mode, reason = "heat", "Indoor temperature below comfort minimum"
     elif indoor > high:
